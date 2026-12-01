@@ -1,22 +1,22 @@
-"""Tests for the scaffold: package metadata, workflows and release tools.
+"""Structure pins: metadata, workflows, the release tools and the source.
 
 What is fixed here:
-  - The package has no runtime dependencies and the metadata is in the SPDX
-    form; the author and the copyright notice are as agreed.
-  - The version agrees across pyproject.toml, the module, CHANGELOG.md and
-    both README titles.
-  - The structure of release.yml: the wording of every check is fixed, the
-    steps are in the required order, the draft Release is created by one
-    GitHub CLI call that attaches the three files, no step publishes it, and
-    the steps that create a Release or an attestation run on tag pushes only
-    (a manual run is a rehearsal).
-  - The structure of test.yml: three operating systems plus the lowest
-    Python, the public text check in every job, and the commit message check.
-  - The release tools turn red for a missing wheel, a missing sdist, a wrong
-    version and a Release that is not a draft.
-  - No test measures time and compares it.
+  - pyproject.toml: no runtime dependencies, the SPDX license form, the
+    author, the lowest Python (3.9) and the version agreement across the
+    four sources (pyproject, the package, CHANGELOG.md, both READMEs).
+  - release.yml: the wording of every check, the step order, one GitHub CLI
+    call that attaches the three files, no publishing step, the staged-files
+    check that fails when the wheel or the sdist is missing, and the pinned
+    action versions.
+  - test.yml: three operating systems plus the lowest Python, the public
+    text check in every job and the pull request commit message check.
+  - The package imports exactly the pinned standard-library modules and none
+    of the network modules.
+  - No test measures an absolute time; only the scaling test holds a
+    monotonic counter, and only for a ratio.
 """
 
+import ast
 import json
 import re
 import subprocess
@@ -28,11 +28,15 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-import sieve_example  # noqa: E402
-
 TOOLS = REPO / "tools"
 WORKFLOWS = REPO / ".github" / "workflows"
-NAME = "sieve_example"
+NAME = "sieve_probe"
+PROJECT = "sieve-probe"
+VERSION = "0.1.0"
+
+
+def read(path):
+    return Path(path).read_text(encoding="utf-8")
 
 
 def run_tool(script, *args):
@@ -53,7 +57,14 @@ def steps_of(workflow_text):
 
 class Metadata(unittest.TestCase):
     def setUp(self):
-        self.pyproject = (REPO / "pyproject.toml").read_text(encoding="utf-8")
+        self.pyproject = read(REPO / "pyproject.toml")
+
+    def _module_version(self):
+        # read from the source file, so the test needs no import
+        source = read(REPO / "sieve_probe" / "__init__.py")
+        m = re.search(r'(?m)^__version__ = "([^"]+)"$', source)
+        self.assertIsNotNone(m)
+        return m.group(1)
 
     def test_no_runtime_dependencies(self):
         self.assertRegex(self.pyproject, r"(?m)^dependencies = \[\]$")
@@ -66,50 +77,63 @@ class Metadata(unittest.TestCase):
     def test_authors(self):
         self.assertIn('authors = [{ name = "Kai IWASAKI" }]', self.pyproject)
 
+    def test_the_project_name(self):
+        self.assertRegex(self.pyproject, r'(?m)^name = "%s"$' % PROJECT)
+        self.assertIn('sieve-probe = "sieve_probe.cli:main"', self.pyproject)
+
     def test_lowest_python(self):
-        self.assertIn('requires-python = ">=3.10"', self.pyproject)
+        self.assertIn('requires-python = ">=3.9"', self.pyproject)
 
     def test_version_sources_agree(self):
         m = re.search(r'(?m)^version = "([^"]+)"', self.pyproject)
-        self.assertEqual(m.group(1), sieve_example.__version__)
-        changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertEqual(m.group(1), self._module_version())
+        self.assertEqual(m.group(1), VERSION)
+        changelog = read(REPO / "CHANGELOG.md")
         m = re.search(r"(?m)^## \[(\d+\.\d+\.\d+)\]", changelog)
-        self.assertEqual(m.group(1), sieve_example.__version__)
+        self.assertEqual(m.group(1), VERSION)
+        for name in ("README.md", "README.ja.md"):
+            title = "# Sieve Probe v%s" % VERSION
+            text = read(REPO / name)
+            self.assertIn(title, text, name)
+            self.assertEqual(text.count(title), 1, name)
 
     def test_changelog_newest_section_has_three_to_five_items(self):
-        changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+        changelog = read(REPO / "CHANGELOG.md")
         section = changelog.split("\n## [", 1)[0]
         items = re.findall(r"(?m)^- ", section)
         self.assertGreaterEqual(len(items), 3)
         self.assertLessEqual(len(items), 5)
 
     def test_manifest_includes_what_the_tests_read(self):
-        manifest = (REPO / "MANIFEST.in").read_text(encoding="utf-8")
+        manifest = read(REPO / "MANIFEST.in")
         for needle in ("include LICENSE", "include CHANGELOG.md",
                        "include conftest.py",
                        "recursive-include tests *.py *.json",
-                       "recursive-include tools *.py"):
+                       "recursive-include tools *.py",
+                       "recursive-include docs *.md",
+                       "recursive-include sieve_probe *.py *.json"):
             self.assertIn(needle, manifest)
 
     def test_version_output(self):
         proc = subprocess.run(
-            [sys.executable, str(REPO / "sieve_example.py"), "--version"],
-            capture_output=True, text=True, encoding="utf-8")
+            [sys.executable, "-m", "sieve_probe", "--version"],
+            capture_output=True, text=True, encoding="utf-8", cwd=str(REPO))
         self.assertEqual(proc.returncode, 0)
-        self.assertEqual(proc.stdout.strip(),
-                         f"sieve-example {sieve_example.__version__}")
+        self.assertEqual(proc.stdout.strip(), "sieve-probe %s" % VERSION)
         proc = subprocess.run(
-            [sys.executable, str(REPO / "sieve_example.py"), "--nonsense"],
-            capture_output=True, text=True, encoding="utf-8")
+            [sys.executable, "-m", "sieve_probe", "--nonsense"],
+            capture_output=True, text=True, encoding="utf-8", cwd=str(REPO))
         self.assertEqual(proc.returncode, 2)
 
-    def test_no_test_measures_time(self):
+    def test_no_test_measures_an_absolute_time(self):
         banned = ["time" + ".time", "date" + "time.now", "time" + ".sleep",
-                  "perf" + "_counter", "time" + ".monotonic"]
+                  "time" + ".monotonic"]
         for path in (REPO / "tests").glob("*.py"):
-            text = path.read_text(encoding="utf-8")
+            text = read(path)
             for token in banned:
-                self.assertNotIn(token, text, f"{path.name}: {token}")
+                self.assertNotIn(token, text, "%s: %s" % (path.name, token))
+            if path.name != "test_scaling.py":
+                self.assertNotIn("perf" + "_counter", text, path.name)
 
 
 NO_WORKFLOWS = "workflow files are not part of the sdist"
@@ -129,8 +153,12 @@ class WorkflowFilesArePresentInACheckout(unittest.TestCase):
 
 @unittest.skipUnless(WORKFLOWS.is_dir(), NO_WORKFLOWS)
 class ReleaseWorkflow(unittest.TestCase):
+    """The release workflow keeps the staged-files check in place: the folder
+    that is about to be attached must hold the wheel, the sdist and
+    SHA256SUMS.txt, and that check runs before anything is attached."""
+
     def setUp(self):
-        self.text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        self.text = read(WORKFLOWS / "release.yml")
         self.steps = steps_of(self.text)
         self.names = [n for n, _ in self.steps]
 
@@ -138,7 +166,7 @@ class ReleaseWorkflow(unittest.TestCase):
         for i, name in enumerate(self.names):
             if fragment in name:
                 return i
-        self.fail(f"no step named like: {fragment}")
+        self.fail("no step named like: %s" % fragment)
 
     def body(self, fragment):
         return self.steps[self.index(fragment)][1]
@@ -249,12 +277,13 @@ class ReleaseWorkflow(unittest.TestCase):
 @unittest.skipUnless(WORKFLOWS.is_dir(), NO_WORKFLOWS)
 class TestWorkflow(unittest.TestCase):
     def setUp(self):
-        self.text = (WORKFLOWS / "test.yml").read_text(encoding="utf-8")
+        self.text = read(WORKFLOWS / "test.yml")
 
     def test_matrix(self):
         for needle in ("ubuntu-latest", "windows-latest", "macos-latest",
-                       'python-version: "3.10"', 'python-version: "3.12"'):
+                       'python-version: "3.9"', 'python-version: "3.12"'):
             self.assertIn(needle, self.text)
+        self.assertNotIn('python-version: "3.10"', self.text)
 
     def test_public_text_check_runs_in_every_job(self):
         jobs = re.split(r"(?m)^  (?=test:|packaging:)", self.text)[1:]
@@ -278,13 +307,61 @@ class TestWorkflow(unittest.TestCase):
             self.assertNotIn(old, self.text, old)
 
 
+class SourceTree(unittest.TestCase):
+    """The package imports exactly the pinned standard-library modules and
+    none of the network modules."""
+
+    ALLOWED = {"argparse", "fractions", "hashlib", "importlib", "json",
+               "pathlib", "sys", "unicodedata"}
+    NETWORK = {"socket", "ssl", "urllib", "http", "ftplib", "smtplib",
+               "telnetlib", "xmlrpc", "asyncio"}
+
+    def _package_files(self):
+        root = REPO / "sieve_probe"
+        return sorted(root.glob("*.py")) + sorted(root.glob("data/*"))
+
+    def test_the_package_exists_with_the_expected_files(self):
+        names = {path.name for path in self._package_files()}
+        for expected in ("__init__.py", "__main__.py", "cli.py", "engine.py",
+                         "fixedmath.py", "inputs.py", "normalize.py",
+                         "publicdata.py", "public-1.json"):
+            self.assertIn(expected, names)
+
+    def test_imports_are_the_pinned_standard_library_modules(self):
+        imported = set()
+        for path in self._package_files():
+            if path.suffix != ".py":
+                continue
+            tree = ast.parse(read(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        imported.add(alias.name.split(".")[0])
+                elif isinstance(node, ast.ImportFrom):
+                    if node.module and node.level == 0:
+                        imported.add(node.module.split(".")[0])
+        self.assertEqual(imported, self.ALLOWED,
+                         "the import set moved: %s" % sorted(imported))
+        self.assertEqual(imported & self.NETWORK, set())
+
+    def test_the_data_file_is_the_bundled_battery(self):
+        data = json.loads(read(REPO / "sieve_probe" / "data" /
+                               "public-1.json"))
+        self.assertEqual(data["probe_battery_version"], 1)
+        self.assertEqual([cell["id"] for cell in data["cells"]],
+                         ["p%02d" % n for n in range(1, 13)])
+        for cell in data["cells"]:
+            self.assertTrue(cell["prompt"].endswith("Answer with one word "
+                                                    "only."), cell["id"])
+
+
 class ReleaseTools(unittest.TestCase):
     def _assets(self, td, wheel=True, sdist=True, sums=True, extra=()):
         root = Path(td)
         if wheel:
-            (root / f"{NAME}-1.2.3-py3-none-any.whl").write_bytes(b"w")
+            (root / ("%s-1.2.3-py3-none-any.whl" % NAME)).write_bytes(b"w")
         if sdist:
-            (root / f"{NAME}-1.2.3.tar.gz").write_bytes(b"s")
+            (root / ("%s-1.2.3.tar.gz" % NAME)).write_bytes(b"s")
         if sums:
             (root / "SHA256SUMS.txt").write_text("x\n", encoding="utf-8")
         for name in extra:
@@ -321,15 +398,15 @@ class ReleaseTools(unittest.TestCase):
                                       "--assets-dir", td,
                                       "--name", NAME).returncode, 1)
         with tempfile.TemporaryDirectory() as td:
-            self._assets(td, extra=[f"{NAME}-1.2.3.zip"])
+            self._assets(td, extra=["%s-1.2.3.zip" % NAME])
             self.assertEqual(run_tool("check_release_assets.py",
                                       "--assets-dir", td,
                                       "--name", NAME).returncode, 1)
 
     def _listing(self, td, *, draft=True, assets=None, tag="v1.2.3"):
         if assets is None:
-            assets = [f"{NAME}-1.2.3-py3-none-any.whl",
-                      f"{NAME}-1.2.3.tar.gz", "SHA256SUMS.txt"]
+            assets = ["%s-1.2.3-py3-none-any.whl" % NAME,
+                      "%s-1.2.3.tar.gz" % NAME, "SHA256SUMS.txt"]
         path = Path(td) / "releases.json"
         path.write_text(json.dumps([
             {"tag_name": "v0.0.0", "draft": False, "assets": []},
@@ -347,11 +424,11 @@ class ReleaseTools(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_draft_release_missing_an_asset_is_red(self):
-        for missing in (f"{NAME}-1.2.3-py3-none-any.whl",
-                        f"{NAME}-1.2.3.tar.gz", "SHA256SUMS.txt"):
+        for missing in ("%s-1.2.3-py3-none-any.whl" % NAME,
+                        "%s-1.2.3.tar.gz" % NAME, "SHA256SUMS.txt"):
             with tempfile.TemporaryDirectory() as td:
-                assets = [a for a in (f"{NAME}-1.2.3-py3-none-any.whl",
-                                      f"{NAME}-1.2.3.tar.gz",
+                assets = [a for a in ("%s-1.2.3-py3-none-any.whl" % NAME,
+                                      "%s-1.2.3.tar.gz" % NAME,
                                       "SHA256SUMS.txt") if a != missing]
                 proc = self._run_listing(self._listing(td, assets=assets))
                 self.assertEqual(proc.returncode, 1, missing)
@@ -384,7 +461,7 @@ class ReleaseTools(unittest.TestCase):
             bad = run_tool("check_release_version.py", "--tag", "v1.2.4",
                            "--dist", td, "--name", NAME)
             self.assertEqual(bad.returncode, 1)
-            (Path(td) / f"{NAME}-0.9.0.tar.gz").write_bytes(b"x")
+            (Path(td) / ("%s-0.9.0.tar.gz" % NAME)).write_bytes(b"x")
             mixed = run_tool("check_release_version.py", "--tag", "v1.2.3",
                              "--dist", td, "--name", NAME)
             self.assertEqual(mixed.returncode, 1)
@@ -402,7 +479,7 @@ class ReleaseTools(unittest.TestCase):
         self.assertEqual(crv.project_prefix("Some-Name.x"), "some_name_x")
 
     def test_changelog_extraction(self):
-        proc = run_tool("extract_changelog.py", sieve_example.__version__)
+        proc = run_tool("extract_changelog.py", VERSION)
         self.assertEqual(proc.returncode, 0)
         self.assertRegex(proc.stdout, r"(?m)^### ")
         self.assertEqual(run_tool("extract_changelog.py",

@@ -2,7 +2,7 @@
 
 What is fixed here:
   - The copyright notice is in README.md, README.ja.md and LICENSE.
-  - The version agrees across pyproject.toml, the module, CHANGELOG.md and
+  - The version agrees across pyproject.toml, the package, CHANGELOG.md and
     the README titles.
   - The public text of the current tree passes tools/check_public_text.py.
   - Every kind of finding turns the check red (one input per kind), and plain
@@ -16,6 +16,7 @@ What is fixed here:
 """
 
 import importlib.util
+import os
 import re
 import subprocess
 import sys
@@ -26,11 +27,11 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-import sieve_example  # noqa: E402
+import sieve_probe  # noqa: E402
 
 CHECKER = REPO / "tools" / "check_public_text.py"
 COPYRIGHT_LINE = "Copyright (c) 2026 Kai IWASAKI"
-README_TITLE = f"# Sieve Example v{sieve_example.__version__}"
+README_TITLE = "# Sieve Probe v%s" % sieve_probe.__version__
 
 
 def load_checker():
@@ -77,12 +78,12 @@ class VersionPins(unittest.TestCase):
         pyproject = (REPO / "pyproject.toml").read_text(encoding="utf-8")
         m = re.search(r'^version = "([^"]+)"', pyproject, re.M)
         self.assertIsNotNone(m)
-        self.assertEqual(m.group(1), sieve_example.__version__)
+        self.assertEqual(m.group(1), sieve_probe.__version__)
 
         changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
         m = re.search(r"^## \[(\d+\.\d+\.\d+)\]", changelog, re.M)
         self.assertIsNotNone(m)
-        self.assertEqual(m.group(1), sieve_example.__version__)
+        self.assertEqual(m.group(1), sieve_probe.__version__)
 
         for name in ("README.md", "README.ja.md"):
             text = (REPO / name).read_text(encoding="utf-8")
@@ -94,7 +95,7 @@ class CurrentTreePasses(unittest.TestCase):
     def test_checker_exits_zero_on_repo(self):
         proc = run_checker()
         self.assertEqual(proc.returncode, 0,
-                         f"stdout={proc.stdout}\nstderr={proc.stderr}")
+                         "stdout=%s\nstderr=%s" % (proc.stdout, proc.stderr))
         self.assertIn("violations 0", proc.stdout)
 
     def test_default_scan_covers_the_public_files(self):
@@ -104,7 +105,7 @@ class CurrentTreePasses(unittest.TestCase):
         names = {p.relative_to(REPO).as_posix() for p in scanned}
         for expected in ("README.md", "README.ja.md",
                          "CHANGELOG.md", "pyproject.toml",
-                         "sieve_example.py", "tests/test_scaffold.py"):
+                         "sieve_probe/cli.py", "tests/test_structure.py"):
             self.assertIn(expected, names)
         self.assertIn("tools/check_public_text.py", names)
         self.assertIn("tests/test_public_text.py", names)
@@ -170,7 +171,8 @@ class EachKindTurnsRed(unittest.TestCase):
                           "longer overlaps the page name.\n")
             self.assertEqual(run_checker(["--text", clean]).returncode, 0)
             dirty = write(td, "dirty.txt",
-                          "fix: rename heading\n\n- measured 2026-11-23 on /home/someone\n")
+                          "fix: rename heading\n\n- measured 2026-11-23 "
+                          "on /home/someone\n")
             self.assertEqual(run_checker(["--text", dirty]).returncode, 1)
 
     def test_invalid_utf8_is_flagged(self):
@@ -232,7 +234,7 @@ class BaselineAndScopes(unittest.TestCase):
               changelog="## [0.2.0] - 2026-12-01\n\n- Added a feature.\n"):
         write(td, "README.md", readme)
         write(td, "CHANGELOG.md", changelog)
-        write(td, "sieve_example.py", code)
+        write(td, "sieve_probe_stub.py", code)
 
     def test_document_findings_are_zero_tolerance(self):
         with tempfile.TemporaryDirectory() as td:
@@ -256,7 +258,7 @@ class BaselineAndScopes(unittest.TestCase):
             self._repo(td, changelog=old)
             findings, _ = self.mod.scan_repo(td)
             self.assertEqual(findings, [])
-        newest = ("## [0.2.0] - 2026-12-01\n\n- Fixed as in §2.\n")
+        newest = "## [0.2.0] - 2026-12-01\n\n- Fixed as in §2.\n"
         with tempfile.TemporaryDirectory() as td:
             self._repo(td, changelog=newest)
             findings, _ = self.mod.scan_repo(td)
@@ -275,7 +277,7 @@ class BaselineAndScopes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             self._repo(td, code="# see §4 of the document\nx = 1\n")
             write(td, "tests/public_text_baseline.json",
-                  '{"sieve_example.py": 1}\n')
+                  '{"sieve_probe_stub.py": 1}\n')
             findings, _ = self.mod.scan_repo(td)
             self.assertEqual(findings, [])
 
@@ -283,7 +285,7 @@ class BaselineAndScopes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             self._repo(td)
             write(td, "tests/public_text_baseline.json",
-                  '{"sieve_example.py": 2}\n')
+                  '{"sieve_probe_stub.py": 2}\n')
             findings, _ = self.mod.scan_repo(td)
             self.assertEqual([f[2] for f in findings], ["stale_baseline"])
 
@@ -314,7 +316,8 @@ class ExtraPatterns(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             extra = self._extra_file(
                 td, "# comment\n\nsecret_demo=ExampleSecretWord|OtherWord\n")
-            probe = write(td, "p.txt", "A line with ExampleSecretWord inside.\n")
+            probe = write(td, "p.txt",
+                          "A line with ExampleSecretWord inside.\n")
             proc = self._run(probe, extra)
             self.assertEqual(proc.returncode, 1, proc.stdout)
             self.assertIn("secret_demo", proc.stdout)
@@ -322,7 +325,8 @@ class ExtraPatterns(unittest.TestCase):
     def test_extra_pattern_never_echoes_the_matched_text(self):
         with tempfile.TemporaryDirectory() as td:
             extra = self._extra_file(td, "secret_demo=ExampleSecretWord\n")
-            probe = write(td, "p.txt", "A line with ExampleSecretWord inside.\n")
+            probe = write(td, "p.txt",
+                          "A line with ExampleSecretWord inside.\n")
             proc = self._run(probe, extra)
             self.assertNotIn("ExampleSecretWord", proc.stdout + proc.stderr)
 
@@ -336,7 +340,8 @@ class ExtraPatterns(unittest.TestCase):
         mod = load_checker()
         with tempfile.TemporaryDirectory() as td:
             write(td, "README.md", "# Title\n\nExampleSecretWord here.\n")
-            write(td, "CHANGELOG.md", "## [0.1.0] - 2026-12-01\n\n- Added.\n")
+            write(td, "CHANGELOG.md",
+                  "## [0.1.0] - 2026-12-01\n\n- Added.\n")
             extra = self._extra_file(td, "secret_demo=ExampleSecretWord\n")
             import os
             old = os.environ.get("PUBLIC_TEXT_EXTRA_PATTERNS")
@@ -366,7 +371,8 @@ class ExemptFilesAndExtras(unittest.TestCase):
         mod = load_checker()
         with tempfile.TemporaryDirectory() as td:
             write(td, "README.md", "# Title\n")
-            write(td, "CHANGELOG.md", "## [0.1.0] - 2026-12-01\n\n- Added.\n")
+            write(td, "CHANGELOG.md",
+                  "## [0.1.0] - 2026-12-01\n\n- Added.\n")
             write(td, "tools/check_public_text.py",
                   "# a line with ExampleSecretWord\n# see §1\n")
             extra = write(td, "extra.txt", "secret_demo=ExampleSecretWord\n")
