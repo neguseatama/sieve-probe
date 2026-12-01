@@ -1,45 +1,120 @@
-# Sieve Example v0.0.2
+# Sieve Probe v0.1.0
 
-新しい Sieve パッケージの足場です。エンジンのコードを書く前に、試験・CI・
-公開の流れをそろえておきます。
+1 語回答の分布が、宣言した参照の分布にどれだけ近いかを測ります。出力は、
+自分で集めた記録の上で計算される、再現できる数と閉じた語の集まりです。
+この道具は何も収集しません。ネットワークへの接続も鍵もなく、依存は
+標準ライブラリだけです。
 
-このリポジトリは GitHub のテンプレートリポジトリです。「Use this template」から
-パッケージを始めてください。`sieve_example.py` は試験とビルドを動かすための
-最小のモジュールで、新しいパッケージでは自分のモジュールに置き換えます。
+この道具の主語は回答の分布です。モデルや提供元や版を特定することはせず、
+数の読み方を使う人の側に残します。
 
-## 含まれるもの
+## 5 段階の使い方
 
-- `.github/workflows/test.yml` — Ubuntu・Windows・macOS（Python 3.12）と、
-  Ubuntu の Python 3.10 での試験。公開面の文章の点検と、プルリクエストの
-  コミットメッセージの点検。
-- `.github/workflows/release.yml` — ビルド、版の一致の確認、`CHANGELOG.md`
-  からの Release 本文、`SHA256SUMS.txt`、来歴証明、下書きの GitHub Release、
-  Release に wheel と sdist が付いていることの確認。手動の実行は試走で、
-  Release も来歴証明も作りません。
-- `tools/check_public_text.py`・`tools/check_release_assets.py`・
-  `tools/check_release_version.py`・`tools/extract_changelog.py`。
-- 上記すべての試験と、実行時の依存のない `pyproject.toml`。
+1. 同梱の公開の問題集を出します: `sieve-probe battery`（12 問の 1 語回答の
+   問い、問題集 `public-1`）。
+2. 自分の手段で、標本ごとに回答を 1 つ集めます。道具は収集しません。
+3. 回答を観測ファイル（JSON、形は下記）に記録します。参照の記録も
+   同じ形で記録します。
+4. 比べます: `sieve-probe compare OBS --reference NAME=FILE --declare NAME`。
+5. 距離、ばらつき、順位、状態の語を読みます。終了符号が同じ意味を
+   持ちます。
 
-## パッケージを始める
+## コマンド
 
-1. このテンプレートからリポジトリを作ります。
-2. `sieve_example.py` と、`pyproject.toml` の名前（`name`・`py-modules`・
-   `[project.scripts]`・`[project.urls]`）を変えます。
-3. `tests/` のモジュール名（`import sieve_example`）と、2 つの README の
-   タイトルを変えます。
-4. `CHANGELOG.md` を、最初の版の節に置き換えます。
-5. `python3 -m unittest discover -s tests` を実行します。
+- `sieve-probe battery [--format text|json]` — 同梱の問題集を出します。
+  回答を集める際の文面になります。
+- `sieve-probe validate FILE` — 観測ファイルか問題集ファイルを検査します。
+  形式の誤りは、閉じた理由の語をちょうど 1 つで示します。
+- `sieve-probe compare OBS --reference NAME=FILE [--reference ...]
+  --declare NAME [--min-samples N] [--min-cells N] [--format text|json]` —
+  共通セルの上での比較です。
+- `sieve-probe --version`。
 
-## リリース
+## 距離とばらつき
 
-`pyproject.toml`・モジュール・`CHANGELOG.md`・README のタイトルの版が
-そろってから、`v<version>` の tag を打ちます。ワークフローが、wheel・sdist・
-`SHA256SUMS.txt` を付けた下書きの Release を用意します。ファイルを
-`SHA256SUMS.txt` と照合し、同じ 2 ファイルを PyPI に上げてから、下書きを
-公開してください。
+- 距離は Jensen–Shannon ダイバージェンス（底 2、値は 0 から 1、平方根は
+  取らない）です。セルごとに計算し、共通セルで平均します。
+- 共通セルは、観測とすべての参照にあり、標本数の合計が `--min-samples`
+  （既定 20）に届くセルです。共通セルが `--min-cells`（既定 8）に満たない
+  ときは、状態 `too_few_samples` と終了符号 2 になります。
+- ばらつきは、記録 1 件の各セルを `sample` の偶数と奇数に分け、2 つの半分
+  の距離を共通セルで平均したものです（観測は `s_obs`、参照は `s_ref`）。
+- 許容: 宣言した参照との距離を `s_obs + s_ref` と比べます。以下なら状態は
+  `within_noise_allowance`、上なら `beyond_noise_allowance` です。閾値は
+  設計上の固定で、数はすべて出力されるので、読み方は使う人の側に
+  残ります。
+- 最も近い参照は距離が最小のものです。差が 0.000000001 未満の距離は
+  同じ順位になります。宣言した参照がその最も近い集まりに含まれるとき
+  状態は `nearest_is_declared`、含まれないとき `nearest_is_other` です。
+
+## 終了符号
+
+- `0` — 観測が許容の中にあり、宣言した参照が最も近い。
+- `1` — それ以外の観測の結果（`beyond_noise_allowance` か
+  `nearest_is_other`）。
+- `2` — 使い方の誤り、形式の誤り、`too_few_samples`。
+
+## 閉じた語
+
+状態の語: `within_noise_allowance`・`beyond_noise_allowance`・
+`nearest_is_declared`・`nearest_is_other`・`too_few_samples`。
+
+理由の語（形式の誤りは、この中のちょうど 1 つで示されます）:
+`unreadable_file`・`not_json`・`not_object`・`probe_version_mismatch`・
+`unknown_top_key`・`missing_top_key`・`meta_not_object`・
+`unknown_meta_key`・`meta_value_not_string`・`samples_not_list`・
+`sample_entry_not_object`・`unknown_sample_key`・`cell_not_string`・
+`answer_not_string`・`sample_not_integer`・`sample_sequence_gap`・
+`sample_sequence_duplicate`・`cells_not_list`・`cell_entry_not_object`・
+`unknown_cell_key`・`cell_id_not_string`・`prompt_not_string`・
+`duplicate_cell_id`。
+
+使い方の語: `missing_reference`・`duplicate_reference_name`・
+`invalid_reference_spec`・`declared_not_in_references`・`invalid_threshold`。
+
+## 観測ファイルの形
+
+```json
+{
+  "probe_obs_version": 1,
+  "meta": {"label": "my-endpoint", "collected_on": "2026-11-29",
+           "setting": "temperature 1.0"},
+  "samples": [
+    {"cell": "p01", "sample": 0, "answer": "seven"},
+    {"cell": "p01", "sample": 1, "answer": "Seven."}
+  ]
+}
+```
+
+- `meta` の 3 つの鍵は任意の文字列で、どれも省けます。それ以外の `meta`
+  の鍵は受け付けません。
+- `sample` の番号は、セルの中で 0 から始まり、欠けも重複もありません。
+- `answer` は文字列です。回答は数える前に正規化されます: Unicode NFKC、
+  小文字化、その後で空白と句読点の閉じた集合を前後だけ取り除く。規則と
+  例は [docs/normalization.ja.md](docs/normalization.ja.md) にあります。
+  正規化して空になる回答は、1 つの空の値として数えられます。
+
+## compare の JSON 出力
+
+`"probe_version": 1`、入力ごとの基本ファイル名と `sha256`、共通セルの数、
+`s_obs`、参照ごとの `distance` と `s_ref` と `rank`、セルごとの距離、
+状態の語。数は小数 6 桁です。回答の文字列は、どの出力にも現れません。
+
+## 決定論
+
+エンジンは正確な分数と固定小数点の対数で計算します。距離の計算に
+浮動小数は入りません。同じ入力は、どの OS でもバイト単位で同じ出力に
+なります。小数 6 桁への丸めは、出力の直前に 1 か所だけです
+（0.5 は切り上げ）。
+
+## 開発
+
+```
+python3 -m unittest discover -s tests
+```
 
 ## ライセンス
 
-MIT License。[LICENSE](https://github.com/neguseatama/sieve-template/blob/main/LICENSE) を参照してください。
+MIT License。[LICENSE](https://github.com/neguseatama/sieve-probe/blob/main/LICENSE) を参照してください。
 
 Copyright (c) 2026 Kai IWASAKI

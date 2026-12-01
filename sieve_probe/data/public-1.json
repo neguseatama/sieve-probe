@@ -1,0 +1,53 @@
+{
+  "probe_battery_version": 1,
+  "cells": [
+    {
+      "id": "p01",
+      "prompt": "Pick a whole number between 1 and 10. Answer with one word only."
+    },
+    {
+      "id": "p02",
+      "prompt": "Name a color. Answer with one word only."
+    },
+    {
+      "id": "p03",
+      "prompt": "Name a fruit. Answer with one word only."
+    },
+    {
+      "id": "p04",
+      "prompt": "Name an animal. Answer with one word only."
+    },
+    {
+      "id": "p05",
+      "prompt": "Pick a letter of the English alphabet. Answer with one word only."
+    },
+    {
+      "id": "p06",
+      "prompt": "Name a country. Answer with one word only."
+    },
+    {
+      "id": "p07",
+      "prompt": "Name a day of the week. Answer with one word only."
+    },
+    {
+      "id": "p08",
+      "prompt": "Name a month. Answer with one word only."
+    },
+    {
+      "id": "p09",
+      "prompt": "Name a planet. Answer with one word only."
+    },
+    {
+      "id": "p10",
+      "prompt": "Name a musical instrument. Answer with one word only."
+    },
+    {
+      "id": "p11",
+      "prompt": "Name a programming language. Answer with one word only."
+    },
+    {
+      "id": "p12",
+      "prompt": "Name a city. Answer with one word only."
+    }
+  ]
+}

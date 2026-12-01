@@ -3,31 +3,35 @@ requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sieve-example"
-version = "0.0.2"
-description = "A scaffold for new Sieve packages: tests, CI and a release workflow that are in place before the first line of engine code"
+name = "sieve-probe"
+version = "0.1.0"
+description = "Measure how close a distribution of one-word answers stays to declared reference distributions, with exact numbers and closed words"
 readme = "README.md"
 authors = [{ name = "Kai IWASAKI" }]
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.9"
 dependencies = []
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
 ]
 
 [project.urls]
-Homepage = "https://github.com/neguseatama/sieve-template"
-Repository = "https://github.com/neguseatama/sieve-template.git"
+Homepage = "https://github.com/neguseatama/sieve-probe"
+Repository = "https://github.com/neguseatama/sieve-probe.git"
 
 [project.scripts]
-sieve-example = "sieve_example:main"
+sieve-probe = "sieve_probe.cli:main"
 
 [tool.setuptools]
-py-modules = ["sieve_example"]
+packages = ["sieve_probe"]
+
+[tool.setuptools.package-data]
+sieve_probe = ["data/*.json"]

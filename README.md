@@ -1,46 +1,129 @@
-# Sieve Example v0.0.2
+# Sieve Probe v0.1.0
 
-A scaffold for new Sieve packages. Tests, CI and a release workflow are in
-place before the first line of engine code is written.
+Measure how close a distribution of one-word answers stays to the reference
+distributions you declare. The output is a set of reproducible numbers and
+closed words, computed on recordings you collected yourself. The tool
+collects nothing: no network access, no keys, no dependencies beyond the
+standard library.
 
-This repository is a GitHub template repository. Use "Use this template" to
-start a package from it. The module `sieve_example.py` only keeps the tests
-and the build running; a new package replaces it with its own.
+The subject of this tool is the distribution of answers. It does not
+identify models, vendors or versions; the reading of the numbers is yours.
 
-## What is included
+## The five steps
 
-- `.github/workflows/test.yml` — tests on Ubuntu, Windows and macOS (Python
-  3.12) and on Ubuntu with Python 3.10; a check of the public text; a check
-  of the commit messages in pull requests.
-- `.github/workflows/release.yml` — build, version check, release body from
-  `CHANGELOG.md`, `SHA256SUMS.txt`, build provenance, a draft GitHub Release,
-  and a check that the Release carries the wheel and the sdist. A manual run
-  of the workflow is a rehearsal that creates no Release and no attestation.
-- `tools/check_public_text.py`, `tools/check_release_assets.py`,
-  `tools/check_release_version.py`, `tools/extract_changelog.py`.
-- Tests for all of the above, and `pyproject.toml` with no runtime
-  dependencies.
+1. Print the bundled public battery: `sieve-probe battery` (twelve one-word
+   prompts, battery `public-1`).
+2. Collect one answer per sample with your own means. The tool never
+   collects anything.
+3. Record the answers as an observation file (JSON, the shape is below).
+   Record the reference recordings in the same shape.
+4. Compare: `sieve-probe compare OBS --reference NAME=FILE --declare NAME`.
+5. Read the distances, the noise values, the ranks and the status words.
+   The exit code carries the same meaning.
 
-## Start a package
+## Commands
 
-1. Create the repository from this template.
-2. Rename `sieve_example.py` and the names in `pyproject.toml`
-   (`name`, `py-modules`, `[project.scripts]`, `[project.urls]`).
-3. Update the module name in `tests/` (`import sieve_example`) and the title
-   of both README files.
-4. Replace the sections of `CHANGELOG.md` with the first version's section.
-5. Run `python3 -m unittest discover -s tests`.
+- `sieve-probe battery [--format text|json]` — print the bundled battery,
+  so answers can be collected against it.
+- `sieve-probe validate FILE` — check an observation or battery file; a
+  format problem is reported as exactly one closed reason word.
+- `sieve-probe compare OBS --reference NAME=FILE [--reference ...]
+  --declare NAME [--min-samples N] [--min-cells N] [--format text|json]` —
+  the comparison on the shared cells.
+- `sieve-probe --version`.
 
-## Release
+## The distance and the noise
 
-Cut a tag `v<version>` after the version is the same in `pyproject.toml`, the
-module, `CHANGELOG.md` and the README titles. The workflow prepares a draft
-Release with the wheel, the sdist and `SHA256SUMS.txt`. Check the files
-against `SHA256SUMS.txt`, upload the same two files to PyPI, then publish the
-draft.
+- The distance is the Jensen-Shannon divergence (base 2, values from 0 to
+  1, no square root), computed per cell and averaged over the shared cells.
+- The shared cells are the cells present in the observation and in every
+  reference whose total number of samples reaches `--min-samples` (default
+  20). Fewer than `--min-cells` (default 8) shared cells gives the status
+  `too_few_samples` and exit code 2.
+- The noise of one recording splits every cell into even-index and
+  odd-index samples, measures the distance between the two halves, and
+  averages it over the shared cells (`s_obs` for the observation, `s_ref`
+  for a reference).
+- The allowance: the distance to the declared reference is compared with
+  `s_obs + s_ref`. Within it, the status is `within_noise_allowance`;
+  above it, `beyond_noise_allowance`. The thresholds are fixed by design
+  and every number is printed, so the reading stays yours.
+- The nearest reference is the one with the smallest distance; distances
+  within 0.000000001 of each other share a rank. The declared reference
+  inside that nearest group gives the status `nearest_is_declared`,
+  otherwise `nearest_is_other`.
+
+## Exit codes
+
+- `0` — the observation sits within the allowance and the declared
+  reference is nearest.
+- `1` — any other observation result (`beyond_noise_allowance` or
+  `nearest_is_other`).
+- `2` — a usage error, a format error, or `too_few_samples`.
+
+## Closed words
+
+Status words: `within_noise_allowance`, `beyond_noise_allowance`,
+`nearest_is_declared`, `nearest_is_other`, `too_few_samples`.
+
+Reason words (a format problem is reported as exactly one of these):
+`unreadable_file`, `not_json`, `not_object`, `probe_version_mismatch`,
+`unknown_top_key`, `missing_top_key`, `meta_not_object`, `unknown_meta_key`,
+`meta_value_not_string`, `samples_not_list`, `sample_entry_not_object`,
+`unknown_sample_key`, `cell_not_string`, `answer_not_string`,
+`sample_not_integer`, `sample_sequence_gap`, `sample_sequence_duplicate`,
+`cells_not_list`, `cell_entry_not_object`, `unknown_cell_key`,
+`cell_id_not_string`, `prompt_not_string`, `duplicate_cell_id`.
+
+Usage words: `missing_reference`, `duplicate_reference_name`,
+`invalid_reference_spec`, `declared_not_in_references`, `invalid_threshold`.
+
+## The shape of an observation file
+
+```json
+{
+  "probe_obs_version": 1,
+  "meta": {"label": "my-endpoint", "collected_on": "2026-11-29",
+           "setting": "temperature 1.0"},
+  "samples": [
+    {"cell": "p01", "sample": 0, "answer": "seven"},
+    {"cell": "p01", "sample": 1, "answer": "Seven."}
+  ]
+}
+```
+
+- The three `meta` keys are optional strings; no other `meta` key is
+  accepted.
+- `sample` numbers run from 0 upward within a cell, without gaps or
+  duplicates.
+- `answer` is a string. Answers are normalized before counting: Unicode
+  NFKC, lower case, then the closed sets of whitespace and punctuation are
+  stripped at both ends only. The rules and the examples are in
+  [docs/normalization.md](docs/normalization.md). An answer that normalizes
+  to nothing counts as one single empty value.
+
+## The JSON output of compare
+
+`"probe_version": 1`, the inputs with their base file names and `sha256`,
+the number of shared cells, `s_obs`, per reference the `distance`, `s_ref`
+and `rank`, the distance of every shared cell, and the status words. The
+numbers carry six decimals. Answer strings are never part of any output.
+
+## Determinism
+
+The engine computes with exact fractions and a fixed-point logarithm; no
+floating point is involved in a distance. Identical inputs give
+byte-identical outputs on every operating system. Rounding to six decimals
+happens once, right before the output (round half up).
+
+## Development
+
+```
+python3 -m unittest discover -s tests
+```
 
 ## License
 
-MIT License. See [LICENSE](https://github.com/neguseatama/sieve-template/blob/main/LICENSE).
+MIT License. See [LICENSE](https://github.com/neguseatama/sieve-probe/blob/main/LICENSE).
 
 Copyright (c) 2026 Kai IWASAKI

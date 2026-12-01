@@ -25,7 +25,8 @@ Scan of the repository:
   - README.md, README.ja.md, LICENSE, pyproject.toml, docs/ and examples/
     (Markdown), and the newest section of CHANGELOG.md must have zero
     findings.
-  - Comments and docstrings in Python files and workflow files may not exceed
+  - Comments and docstrings in Python files (including the package folder)
+    and workflow files may not exceed
     the per-file counts in tests/public_text_baseline.json (an empty object
     means zero everywhere). A baseline value larger than the real count is
     reported too, so that the baseline only goes down.
@@ -153,7 +154,8 @@ def strict_targets(root):
 
 def code_targets(root):
     targets = sorted(root.glob("*.py"))
-    for folder, pattern in (("tools", "*.py"), ("tests", "*.py"),
+    for folder, pattern in (("sieve_probe", "**/*.py"), ("tools", "*.py"),
+                            ("tests", "*.py"),
                             (".github/workflows", "*.yml")):
         targets.extend(sorted((root / folder).glob(pattern)))
     return [t for t in targets if t.exists()]

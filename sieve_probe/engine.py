@@ -1,0 +1,179 @@
+"""The distance engine: distributions, the Jensen-Shannon distance, the
+parity noise, the ranks and the closed status words.
+
+All arithmetic is exact fraction arithmetic on top of the fixed-point
+logarithm, so the same recording gives the same numbers on every operating
+system. No answer string ever reaches the output from here: the engine
+returns counts, fractions and closed words only.
+"""
+
+from fractions import Fraction
+
+from .fixedmath import TIE, lg
+
+WITHIN = "within_noise_allowance"
+BEYOND = "beyond_noise_allowance"
+NEAREST_DECLARED = "nearest_is_declared"
+NEAREST_OTHER = "nearest_is_other"
+TOO_FEW = "too_few_samples"
+
+
+def distribution(counts, total):
+    """Exact probabilities from {answer: count} and the cell total.
+
+    An empty cell (no samples in this half of a parity split) gives an empty
+    distribution, which the distance below treats as all-zero.
+    """
+    if not total:
+        return {}
+    return {answer: Fraction(count, total)
+            for answer, count in counts.items()}
+
+
+def jsd_cell(p_side, q_side):
+    """The Jensen-Shannon distance of two distributions of one cell.
+
+    Base 2, no square root, so the value stays between 0 and 1. A missing
+    answer carries probability zero and contributes nothing.
+    """
+    answers = set(p_side) | set(q_side)
+    total = Fraction(0)
+    for answer in answers:
+        p_value = p_side.get(answer, Fraction(0))
+        q_value = q_side.get(answer, Fraction(0))
+        middle = (p_value + q_value) / 2
+        if p_value:
+            total += p_value * lg(p_value / middle) / 2
+        if q_value:
+            total += q_value * lg(q_value / middle) / 2
+    return total
+
+
+def average_distance(sides_a, sides_b, cells):
+    """The mean cell distance over the given cells."""
+    total = Fraction(0)
+    for cell in cells:
+        total += jsd_cell(sides_a[cell], sides_b[cell])
+    return total / len(cells)
+
+
+def parity_noise(cells_data, cells):
+    """The noise of one recording: split every cell into the even-index and
+    the odd-index samples, measure their distance, and average it over the
+    shared cells."""
+    total = Fraction(0)
+    for cell in cells:
+        data = cells_data[cell]
+        even = distribution(data.even_counts, data.even_total)
+        odd = distribution(data.odd_counts, data.odd_total)
+        total += jsd_cell(even, odd)
+    return total / len(cells)
+
+
+def common_cells(observation, references, min_samples):
+    """The shared cells: present in the observation and in every reference,
+    with a total of at least min_samples samples across all inputs, sorted
+    by cell id."""
+    shared = set(observation.cells)
+    for reference in references:
+        shared &= set(reference.cells)
+    selected = []
+    for cell in sorted(shared):
+        total = observation.cells[cell].total
+        for reference in references:
+            total += reference.cells[cell].total
+        if total >= min_samples:
+            selected.append(cell)
+    return selected
+
+
+def allowance_word(distance, s_obs, s_ref):
+    """The closed word for the allowance rule d <= s_obs + s_ref."""
+    if distance <= s_obs + s_ref:
+        return WITHIN
+    return BEYOND
+
+
+def ranks_and_nearest(names, distances):
+    """Ranks on the shared cells.
+
+    The references are sorted by distance (equal distances by name). A
+    reference joins the rank of the group it lands in: a new group starts
+    when the distance moves away from the distance that opened the group by
+    1e-9 or more. The nearest set is the first group (everything within
+    1e-9 of the smallest distance).
+    """
+    order = sorted(range(len(names)),
+                   key=lambda index: (distances[index], names[index]))
+    ranks = [0] * len(names)
+    group_distance = None
+    group_rank = 0
+    for position, index in enumerate(order, 1):
+        if (group_distance is None
+                or distances[index] - group_distance >= TIE):
+            group_rank = position
+            group_distance = distances[index]
+        ranks[index] = group_rank
+    nearest = {names[index] for index in order
+               if distances[index] - distances[order[0]] < TIE}
+    return ranks, nearest
+
+
+def compare(observation, references, declared_name, min_samples, min_cells):
+    """The full comparison of one observation against its references.
+
+    Returns a dict with exact fractions and closed words. When the shared
+    cells stay below min_cells, the status and the nearest word are both
+    too_few_samples and no distances are computed.
+    """
+    cells = common_cells(observation, references, min_samples)
+    result = {
+        "cells": cells,
+        "min_samples": min_samples,
+        "min_cells": min_cells,
+    }
+    if len(cells) < min_cells:
+        result["status"] = TOO_FEW
+        result["nearest"] = TOO_FEW
+        return result
+
+    observed = {}
+    for cell in cells:
+        data = observation.cells[cell]
+        observed[cell] = distribution(data.counts, data.total)
+    distances = {}
+    noises = {}
+    per_cell = {}
+    for reference in references:
+        side = {}
+        for cell in cells:
+            data = reference.cells[cell]
+            side[cell] = distribution(data.counts, data.total)
+        distances[reference.name] = average_distance(observed, side, cells)
+        noises[reference.name] = parity_noise(reference.cells, cells)
+        per_cell[reference.name] = {
+            cell: jsd_cell(observed[cell], side[cell]) for cell in cells
+        }
+    s_obs = parity_noise(observation.cells, cells)
+
+    names = [reference.name for reference in references]
+    ranks, nearest = ranks_and_nearest(
+        names, [distances[name] for name in names])
+
+    result["s_obs"] = s_obs
+    result["references"] = [
+        {
+            "name": reference.name,
+            "distance": distances[reference.name],
+            "noise": noises[reference.name],
+            "rank": ranks[position],
+            "per_cell": per_cell[reference.name],
+        }
+        for position, reference in enumerate(references)
+    ]
+    declared_distance = distances[declared_name]
+    result["status"] = allowance_word(
+        declared_distance, s_obs, noises[declared_name])
+    result["nearest"] = (NEAREST_DECLARED
+                         if declared_name in nearest else NEAREST_OTHER)
+    return result

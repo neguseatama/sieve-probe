@@ -18,7 +18,7 @@ jobs:
           - os: macos-latest
             python-version: "3.12"
           - os: ubuntu-latest
-            python-version: "3.10"
+            python-version: "3.9"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -41,7 +41,7 @@ jobs:
       - name: public text check
         run: python tools/check_public_text.py
       - name: version output
-        run: python sieve_example.py --version
+        run: python -m sieve_probe --version
       - name: PR commit message check
         if: github.event_name == 'pull_request'
         shell: bash
@@ -78,7 +78,7 @@ jobs:
         run: |
           python -m venv .fresh-venv
           .fresh-venv/bin/python -m pip install --no-index dist/*.whl
-          .fresh-venv/bin/python -m sieve_example --version
+          .fresh-venv/bin/python -m sieve_probe --version
       - name: verify METADATA (no runtime deps)
         run: |
           python - <<'PY'
