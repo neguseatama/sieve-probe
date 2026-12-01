@@ -14,7 +14,7 @@ clean-up. The implementation lives in `sieve_probe/normalize.py`.
    beginning and the end only, in any order and any mixture. The closed
    whitespace set: space, tab, line feed, vertical tab, form feed, carriage
    return. The closed punctuation set: `.` `,` `;` `:` `!` `?` `"` `'`
-   `` ` `` `(` `)`, the curly quotes “ ” ‘ ’, the CJK brackets 「 」 『 」,
+   `` ` `` `(` `)`, the curly quotes “ ” ‘ ’, the CJK brackets 「 」 『 』,
    the ideographic comma and period 、 。, the middle dot ・, the ellipsis
    …, and the dashes ― – — -.
 4. **The one empty value.** An answer whose normalized value is empty

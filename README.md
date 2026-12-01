@@ -4,7 +4,7 @@ Measure how close a distribution of one-word answers stays to the reference
 distributions you declare. The output is a set of reproducible numbers and
 closed words, computed on recordings you collected yourself. The tool
 collects nothing: no network access, no keys, no dependencies beyond the
-standard library.
+standard library. Python 3.10 or later.
 
 The subject of this tool is the distribution of answers. It does not
 identify models, vendors or versions; the reading of the numbers is yours.

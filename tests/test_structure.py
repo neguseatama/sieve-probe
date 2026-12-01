@@ -2,7 +2,7 @@
 
 What is fixed here:
   - pyproject.toml: no runtime dependencies, the SPDX license form, the
-    author, the lowest Python (3.9) and the version agreement across the
+    author, the lowest Python (3.10) and the version agreement across the
     four sources (pyproject, the package, CHANGELOG.md, both READMEs).
   - release.yml: the wording of every check, the step order, one GitHub CLI
     call that attaches the three files, no publishing step, the staged-files
@@ -82,7 +82,7 @@ class Metadata(unittest.TestCase):
         self.assertIn('sieve-probe = "sieve_probe.cli:main"', self.pyproject)
 
     def test_lowest_python(self):
-        self.assertIn('requires-python = ">=3.9"', self.pyproject)
+        self.assertIn('requires-python = ">=3.10"', self.pyproject)
 
     def test_version_sources_agree(self):
         m = re.search(r'(?m)^version = "([^"]+)"', self.pyproject)
@@ -281,9 +281,9 @@ class TestWorkflow(unittest.TestCase):
 
     def test_matrix(self):
         for needle in ("ubuntu-latest", "windows-latest", "macos-latest",
-                       'python-version: "3.9"', 'python-version: "3.12"'):
+                       'python-version: "3.10"', 'python-version: "3.12"'):
             self.assertIn(needle, self.text)
-        self.assertNotIn('python-version: "3.10"', self.text)
+        self.assertNotIn('python-version: "3.9"', self.text)
 
     def test_public_text_check_runs_in_every_job(self):
         jobs = re.split(r"(?m)^  (?=test:|packaging:)", self.text)[1:]
