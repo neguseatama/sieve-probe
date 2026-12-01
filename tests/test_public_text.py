@@ -105,7 +105,9 @@ class CurrentTreePasses(unittest.TestCase):
         names = {p.relative_to(REPO).as_posix() for p in scanned}
         for expected in ("README.md", "README.ja.md",
                          "CHANGELOG.md", "pyproject.toml",
-                         "sieve_probe/cli.py", "tests/test_structure.py"):
+                         "sieve_probe/cli.py", "tests/test_structure.py",
+                         "docs/normalization.md",
+                         "docs/normalization.ja.md"):
             self.assertIn(expected, names)
         self.assertIn("tools/check_public_text.py", names)
         self.assertIn("tests/test_public_text.py", names)

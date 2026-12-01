@@ -24,7 +24,8 @@ identify models, vendors or versions; the reading of the numbers is yours.
 ## Commands
 
 - `sieve-probe battery [--format text|json]` — print the bundled battery,
-  so answers can be collected against it.
+  so answers can be collected against it. The battery is a starting point,
+  not a claimed-best set; new questions arrive with a version bump.
 - `sieve-probe validate FILE` — check an observation or battery file; a
   format problem is reported as exactly one closed reason word.
 - `sieve-probe compare OBS --reference NAME=FILE [--reference ...]

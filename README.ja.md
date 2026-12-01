@@ -22,7 +22,8 @@
 ## コマンド
 
 - `sieve-probe battery [--format text|json]` — 同梱の問題集を出します。
-  回答を集める際の文面になります。
+  回答を集める際の文面になります。問題集は出発点で、最適とは主張しません。
+  問いの追加は、版を上げて行います。
 - `sieve-probe validate FILE` — 観測ファイルか問題集ファイルを検査します。
   形式の誤りは、閉じた理由の語をちょうど 1 つで示します。
 - `sieve-probe compare OBS --reference NAME=FILE [--reference ...]
