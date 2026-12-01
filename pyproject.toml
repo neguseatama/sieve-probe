@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sieve-example"
+version = "0.0.2"
+description = "A scaffold for new Sieve packages: tests, CI and a release workflow that are in place before the first line of engine code"
+readme = "README.md"
+authors = [{ name = "Kai IWASAKI" }]
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = []
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+
+[project.urls]
+Homepage = "https://github.com/neguseatama/sieve-template"
+Repository = "https://github.com/neguseatama/sieve-template.git"
+
+[project.scripts]
+sieve-example = "sieve_example:main"
+
+[tool.setuptools]
+py-modules = ["sieve_example"]

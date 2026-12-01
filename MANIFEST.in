@@ -1,0 +1,8 @@
+include LICENSE
+include CHANGELOG.md
+include conftest.py
+include README.md
+include README.ja.md
+recursive-include tools *.py
+recursive-include tests *.py *.json
+global-exclude __pycache__ *.py[cod]
