@@ -1,13 +1,12 @@
 # Sieve Probe v0.1.0
 
-Measure how close a distribution of one-word answers stays to the reference
-distributions you declare. The output is a set of reproducible numbers and
-closed words, computed on recordings you collected yourself. The tool
-collects nothing: no network access, no keys, no dependencies beyond the
-standard library. Python 3.10 or later.
+English | [日本語](https://github.com/neguseatama/sieve-probe/blob/main/README.ja.md)
 
-The subject of this tool is the distribution of answers. It does not
-identify models, vendors or versions; the reading of the numbers is yours.
+Check whether an AI model endpoint answers like the model it is declared to be.
+
+When you call a large language model (LLM) through an API, a relay service or a gateway, the model behind the endpoint can differ from the one you expect: another provider, another version, another setting. The idea behind Sieve Probe is that models and settings differ in how often they give each answer to the same simple question. You collect one-word answers to the same questions from your endpoint and from references you trust, and the tool prints how close the two distributions are, together with the noise of each recording, as reproducible numbers and closed words.
+
+The tool collects nothing: no network access, no keys, no dependencies beyond the standard library (Python 3.10 or later). It does not name the model behind an endpoint; it measures closeness, and the reading of the numbers is yours.
 
 ## The five steps
 
