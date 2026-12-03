@@ -1,0 +1,5 @@
+# The bytes of the shipped files are observable: the CLI reports the sha256
+# of every input file and re-emits the bundled battery. A checkout must
+# return the same bytes on every OS, so the files are normalized on commit
+# and always checked out with LF, never with CRLF.
+* text=auto eol=lf

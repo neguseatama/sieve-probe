@@ -203,5 +203,33 @@ class Unchanged010(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
 
 
+class ShippedBytes(unittest.TestCase):
+    """The shipped text files keep their LF bytes on every OS.
+
+    The CLI reports the sha256 of every input file and re-emits the bundled
+    battery, so the bytes of the examples and of `data/public-1.json` are
+    part of the observations. A checkout that turned the files into CRLF
+    would change those bytes and the pinned hashes with them;
+    `.gitattributes` pins the checkout to LF, and this test fails on any CR
+    byte that slips into a shipped text file.
+    """
+
+    SKIP_PARTS = {".git", "__pycache__", "sieve_probe.egg-info",
+                  ".pytest_cache", "build", "dist", ".venv"}
+    SKIP_SUFFIXES = {".pyc", ".pyo", ".png", ".jpg", ".whl", ".gz"}
+
+    def test_shipped_text_files_have_lf_bytes(self):
+        checked = 0
+        for path in sorted(REPO.rglob("*")):
+            if path.is_dir() or self.SKIP_PARTS & set(path.parts):
+                continue
+            if path.suffix in self.SKIP_SUFFIXES:
+                continue
+            self.assertNotIn(b"\r", path.read_bytes(),
+                             "%s carries a CR byte" % path)
+            checked += 1
+        self.assertGreaterEqual(checked, 38)
+
+
 if __name__ == "__main__":
     unittest.main()
