@@ -1,10 +1,10 @@
-# Sieve Probe v0.1.0
+# Sieve Probe v0.2.0
 
 [English](https://github.com/neguseatama/sieve-probe/blob/main/README.md) | 日本語
 
 AI モデルの接続先が、宣言したモデルと同じような答え方をしているかを確かめます。
 
-大規模言語モデル（LLM）を、API・中継サービス・ゲートウェイ経由で使うとき、接続先の向こうのモデルが、思っているものと違うことがあります（提供元・版・設定の違い）。Sieve Probe の考え方は、同じ簡単な問いに対して、モデルや設定ごとに、各回答の出る頻度が違う、というものです。同じ問いへの 1 語の回答を、接続先と、信頼できる参照とで集めると、2 つの分布がどれだけ近いかを、各記録のばらつきと一緒に、再現できる数と閉じた語で出します。
+大規模言語モデル（LLM）を、API・中継サービス・ゲートウェイ経由で使うとき、接続先の向こうのモデルが、思っているものと違うことがあります（提供元・版・設定の違い）。Sieve Probe の考え方は、同じ簡単な問いに対して、モデルや設定ごとに、各回答の出る頻度が違う、というものです。同じ問いへの 1 語の回答を、接続先と、信頼できる参照とで集めると、2 つの分布がどれだけ近いか、上位 2 件の参照がノイズの中で区別できるか、記録 1 件がそれだけでどれだけ揺れるか、記録をまたいで数がどう動くかを、再現できる数と閉じた語で出します。
 
 この道具は何も収集しません。ネットワークへの接続も鍵もなく、依存は標準ライブラリだけです（Python 3.10 以上）。接続先のモデルを特定することはせず、近さを測ります。数の読み方は、使う人の側に残ります。
 
@@ -16,20 +16,37 @@ AI モデルの接続先が、宣言したモデルと同じような答え方�
 3. 回答を観測ファイル（JSON、形は下記）に記録します。参照の記録も
    同じ形で記録します。
 4. 比べます: `sieve-probe compare OBS --reference NAME=FILE --declare NAME`。
-5. 距離、ばらつき、順位、状態の語を読みます。終了符号が同じ意味を
-   持ちます。
+5. 距離、ばらつき、順位、マージン、状態の語を読みます。終了符号が同じ
+   意味を持ちます。
 
 ## コマンド
 
 - `sieve-probe battery [--format text|json]` — 同梱の問題集を出します。
   回答を集める際の文面になります。問題集は出発点で、最適とは主張しません。
   問いの追加は、版を上げて行います。
-- `sieve-probe validate FILE` — 観測ファイルか問題集ファイルを検査します。
-  形式の誤りは、閉じた理由の語をちょうど 1 つで示します。
+- `sieve-probe validate FILE [--lint] [--against BATTERY]
+  [--format text|json]` — 観測ファイルか問題集ファイルを検査します。形式の
+  誤りは、閉じた理由の語をちょうど 1 つで示します。`--lint` は問題集の
+  文面を比べ、`--against` は記録のセルと問題集を比べます。
 - `sieve-probe compare OBS --reference NAME=FILE [--reference ...]
+  --declare NAME [--min-samples N] [--min-cells N] [--top N]
+  [--format text|json]` — 共通セルの上での比較に、マージンと、`--top N` で
+  距離を最も動かしているセルの一覧を添えます。
+- `sieve-probe stability FILE [--min-samples N] [--min-cells N] [--top N]
+  [--format text|json]` — 参照なしで、記録 1 件のばらつきを測ります。
+- `sieve-probe series OBS [OBS ...] --reference NAME=FILE [--reference ...]
   --declare NAME [--min-samples N] [--min-cells N] [--format text|json]` —
-  共通セルの上での比較です。
+  複数の記録を、指定した順に、1 記録 1 行の compare 行として並べます。
 - `sieve-probe --version`。
+
+## 下記の出力例について
+
+以下の出力は、すべて実コマンドの実際の出力です。入力は
+[examples/](examples) の記録です。`A.json` と `B.json` は 2 件の参照の
+記録、`O.json` は `p01`..`p06` が `A` に従い `p07`..`p12` が別のパターンに
+従う記録、`battery.json` は同梱の問題集 `public-1` のバイト単位の複製です。
+ファイルはリポジトリとソース配布物に同梱されるので、コマンドはそのまま
+再実行できます。
 
 ## 距離とばらつき
 
@@ -48,17 +65,162 @@ AI モデルの接続先が、宣言したモデルと同じような答え方�
   同じ順位になります。宣言した参照がその最も近い集まりに含まれるとき
   状態は `nearest_is_declared`、含まれないとき `nearest_is_other` です。
 
+## マージンと上位のセル
+
+参照が 2 つ以上のとき、`compare` は `status` と `nearest` の行の前に
+`margin` の 1 行を出します。宣言した参照を `D`、最も近い他の参照を `N`
+とします。`m` は `N` までの距離から `D` までの距離を引いたもの、`n` は
+`s_obs` と `D` のノイズの和（許容と同じ量）です。`m > n` なら
+`declared_separated`、`m < -n` なら `other_separated`、それ以外（境界の
+ちょうど `m = n` と `m = -n` を含む）は `confusable` です。マージンの語は
+状態と終了符号を変えません。読み方は
+[docs/reading.ja.md](docs/reading.ja.md) にあります。
+
+<!-- probe-example: compare examples/O.json --reference A=examples/A.json --reference B=examples/B.json --declare A --top 3 -->
+
+```text
+common cells: 12
+s_obs: 0.079681
+reference A: distance 0.033327 s_ref 0.034852 rank 1
+reference B: distance 0.113008 s_ref 0.236453 rank 2
+margin: B +0.079681 confusable
+top cells (declared A):
+p07 distance 0.066654 contribution 0.005554 noise_obs 0.124511 noise_ref 0.034852
+p08 distance 0.066654 contribution 0.005554 noise_obs 0.124511 noise_ref 0.034852
+p09 distance 0.066654 contribution 0.005554 noise_obs 0.124511 noise_ref 0.034852
+status: within_noise_allowance
+nearest: nearest_is_declared
+```
+
+`--top N` は、宣言した参照までの距離が大きいセルから順に（同じ距離なら
+セル ID の昇順で）並べます。セルごとに、距離、`contribution`（平均の距離
+におけるこのセルの取り分。すべてのセルで足すと距離に戻る）、観測での
+偶奇分割のノイズ（`noise_obs`）、宣言した参照での同じノイズ
+（`noise_ref`）を出します。距離が大きくてノイズが小さいセルは記録が本当に
+離れているセル、`noise_obs` だけが大きいセルは記録が自分で揺れている
+セルです。
+
+`B` を宣言すると、符号が負のマージンと、`nearest` の語が変わります。
+
+<!-- probe-example: compare examples/O.json --reference A=examples/A.json --reference B=examples/B.json --declare B -->
+
+```text
+common cells: 12
+s_obs: 0.079681
+reference A: distance 0.033327 s_ref 0.034852 rank 1
+reference B: distance 0.113008 s_ref 0.236453 rank 2
+margin: A -0.079681 confusable
+status: within_noise_allowance
+nearest: nearest_is_other
+```
+
+## validate の --lint と --against
+
+`validate FILE --lint` は、問題集の文面を比べます。各文面は正規化して
+（Unicode NFKC、casefold、空白の連続を 1 つの空白に、前後の空白を除く）
+長さ 3 の断片の集合にします。正規化した形が完全に同じ 2 文面は
+`duplicate_prompt`、異なっていて Jaccard 係数が 4/5 以上の 2 文面は
+`similar_prompt` として、係数の値と一緒に出ます。指摘はセル ID の昇順で
+並びます。
+
+<!-- probe-example: validate examples/battery.json --lint -->
+
+```text
+format_ok: battery (12 cells)
+```
+
+`validate OBS --against BATTERY` は、セル ID だけを比べます。記録にあって
+問題集にないセルは `cell_not_in_battery`、問題集にあって記録にないセルは
+`battery_cell_not_observed` です。`BATTERY` は同梱の名前 `public-1` か、
+問題集のファイルです。`--format json` で同じ指摘が JSON で出ます。
+
+<!-- probe-example: validate examples/O.json --against public-1 -->
+
+```text
+format_ok: observation (12 cells, 120 samples)
+```
+
+<!-- probe-example: validate examples/O.json --against public-1 --format json -->
+
+```json
+{
+  "against": [],
+  "battery": {
+    "name": "public-1",
+    "sha256": "bdd5b09074cb486cf0a8620ae4b20ed8ec72b66b4e73f0cb200c8352824c07e7"
+  },
+  "cells": 12,
+  "command": "validate",
+  "input": {
+    "file": "O.json",
+    "sha256": "8612dd979d60a639fc083dc2171930b1b861e4afde300b38ad8ea43f0a7586f1"
+  },
+  "kind": "observation",
+  "probe_version": 1,
+  "samples": 120
+}
+```
+
+## stability
+
+`stability FILE` は、参照なしで記録 1 件を測ります。対象のセルの数と、
+それらの偶奇分割のノイズの平均（`noise`）を出し、セルごとに `noise`、
+`mode_share`（最も多い回答の割合。空の値も 1 つの回答として数える）、
+`distinct`（異なる回答の種類数）を出します。対象のセルは `--min-samples`
+（既定 10）以上の標本を持つセルで、それが `--min-cells`（既定 8）に満た
+ないときは状態 `too_few_samples` と終了符号 2 になります。判定の語は状態
+の語だけで、それ以上は付けません。しきい値は設計上の固定で、数はすべて
+出力されるので、読み方は使う人の側に残ります。
+
+<!-- probe-example: stability examples/O.json --top 3 -->
+
+```text
+cells: 12
+noise: 0.079681
+top cells:
+p07 noise 0.124511 mode_share 0.600000 distinct 2 samples 10
+p08 noise 0.124511 mode_share 0.600000 distinct 2 samples 10
+p09 noise 0.124511 mode_share 0.600000 distinct 2 samples 10
+status: measured
+```
+
+## series
+
+`series OBS [OBS ...]` は、記録 1 件を 1 行に出します。行の順は、コマンド
+ラインで並べた順のままです。日付で並べ替えず、変化点も探しません。各行は
+その記録を単独で `compare` したときと同じ数を持ち、マージンも付きます。
+しきい値に満たない記録の行は、状態の語だけを出します。終了符号は、すべ
+ての行が許容の中かつ宣言した参照が最も近いとき 0、どれかの行が違うとき
+1、どれかの行が `too_few_samples` か入力が壊れているとき 2 です。
+
+<!-- probe-example: series examples/O.json examples/A.json --reference A=examples/A.json --reference B=examples/B.json --declare A -->
+
+```text
+row 1 O.json label=O collected_on=2026-12-01 common_cells 12 s_obs 0.079681 distance 0.033327 s_ref 0.034852 status within_noise_allowance nearest nearest_is_declared margin +0.079681 confusable
+row 2 A.json label=A collected_on=2026-12-01 common_cells 12 s_obs 0.034852 distance 0.000000 s_ref 0.034852 status within_noise_allowance nearest nearest_is_declared margin +0.191165 declared_separated
+```
+
+2 行目は、宣言した参照が引き離される場合です。記録 `A` は参照 `A` の上に
+ちょうど乗っていて、`B` までの距離（0.191165）はノイズ（0.069703）より
+大きいので、マージンの語は `declared_separated` になります。
+
 ## 終了符号
 
-- `0` — 観測が許容の中にあり、宣言した参照が最も近い。
+- `0` — 観測が許容の中にあり、宣言した参照が最も近い（`series` はすべての
+  行）。
 - `1` — それ以外の観測の結果（`beyond_noise_allowance` か
-  `nearest_is_other`）。
+  `nearest_is_other`。`stability` は返しません）。
 - `2` — 使い方の誤り、形式の誤り、`too_few_samples`。
+
+マージンの語と、`--lint`・`--against` の指摘は、この終了符号を変えません。
 
 ## 閉じた語
 
 状態の語: `within_noise_allowance`・`beyond_noise_allowance`・
-`nearest_is_declared`・`nearest_is_other`・`too_few_samples`。
+`nearest_is_declared`・`nearest_is_other`・`too_few_samples`・
+`measured`。
+
+マージンの語: `declared_separated`・`confusable`・`other_separated`。
 
 理由の語（形式の誤りは、この中のちょうど 1 つで示されます）:
 `unreadable_file`・`not_json`・`not_object`・`probe_version_mismatch`・
@@ -70,8 +232,12 @@ AI モデルの接続先が、宣言したモデルと同じような答え方�
 `unknown_cell_key`・`cell_id_not_string`・`prompt_not_string`・
 `duplicate_cell_id`。
 
+指摘の語（`--lint` と `--against`）: `duplicate_prompt`・
+`similar_prompt`・`cell_not_in_battery`・`battery_cell_not_observed`。
+
 使い方の語: `missing_reference`・`duplicate_reference_name`・
-`invalid_reference_spec`・`declared_not_in_references`・`invalid_threshold`。
+`invalid_reference_spec`・`declared_not_in_references`・
+`invalid_threshold`・`lint_needs_battery`・`against_needs_observation`。
 
 ## 観測ファイルの形
 
@@ -88,18 +254,23 @@ AI モデルの接続先が、宣言したモデルと同じような答え方�
 ```
 
 - `meta` の 3 つの鍵は任意の文字列で、どれも省けます。それ以外の `meta`
-  の鍵は受け付けません。
+  の鍵は受け付けません。`series` は行のために `label` と `collected_on`
+  を読み、`setting` を出すことはありません。
 - `sample` の番号は、セルの中で 0 から始まり、欠けも重複もありません。
 - `answer` は文字列です。回答は数える前に正規化されます: Unicode NFKC、
   小文字化、その後で空白と句読点の閉じた集合を前後だけ取り除く。規則と
   例は [docs/normalization.ja.md](docs/normalization.ja.md) にあります。
   正規化して空になる回答は、1 つの空の値として数えられます。
 
-## compare の JSON 出力
+## JSON の出力
 
-`"probe_version": 1`、入力ごとの基本ファイル名と `sha256`、共通セルの数、
-`s_obs`、参照ごとの `distance` と `s_ref` と `rank`、セルごとの距離、
-状態の語。数は小数 6 桁です。回答の文字列は、どの出力にも現れません。
+`compare` は `"probe_version": 1`、入力ごとの基本ファイル名と `sha256`、
+共通セルの数、`s_obs`、参照ごとの `distance` と `s_ref` と `rank`、セル
+ごとの距離とその `noise_obs` と参照ごとの `noise_ref`、`margin` の物体
+（参照が 2 つ以上のとき）、そして `--top N` のとき `top_cells` の配列を
+出します。`validate`・`stability`・`series` は、同じ一族の文書として、
+それぞれの指摘・セルごとの値・行を出します。数は小数 6 桁です。回答の
+文字列は、どの出力にも現れません。
 
 ## 決定論
 

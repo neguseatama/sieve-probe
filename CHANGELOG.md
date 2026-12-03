@@ -1,8 +1,9 @@
-## [0.1.0] - 2026-12-01
+## [0.2.0] - 2026-12-03
 
 ### Added
 
-- The `battery` command prints the bundled public battery `public-1`: twelve one-word prompts, as text or JSON, so answers can be collected with the user's own means.
-- The `validate` command checks an observation or battery file and reports every format problem as one closed reason word.
-- The `compare` command measures the Jensen-Shannon distance (base 2, no square root) between a recording and each reference on the shared cells, the parity-split noise of every input, the ranks and the closed status words, with the allowance rule and the exit codes.
-- Exact fraction arithmetic with a fixed-point logarithm: identical inputs give byte-identical outputs on every operating system, rounded to six decimals once before the output; the JSON output carries the input hashes and never an answer string.
+- `compare` reports the margin between the declared reference and the nearest other one (`margin` line and JSON object, with the words `declared_separated`, `confusable`, `other_separated`), and the JSON carries the observed and per-reference parity noise of every shared cell; `--top N` lists the cells with the largest distance to the declared reference, with their contribution.
+- `validate` gains `--lint`, which compares the prompts of a battery (`duplicate_prompt`, `similar_prompt` with the exact Jaccard coefficient), and `--against BATTERY`, which compares the cell ids of a recording with the bundled `public-1` or a battery file (`cell_not_in_battery`, `battery_cell_not_observed`).
+- The new `stability` command measures one recording without references: the parity noise, the mode share and the number of distinct answers per cell, with `--top N`.
+- The new `series` command arranges several recordings, in the order they are given, as one compare row each, with the same numbers a standalone `compare` prints.
+- The release workflow retries the draft-asset check up to six times, five seconds apart, before it fails.

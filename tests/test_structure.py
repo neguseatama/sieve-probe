@@ -32,7 +32,9 @@ TOOLS = REPO / "tools"
 WORKFLOWS = REPO / ".github" / "workflows"
 NAME = "sieve_probe"
 PROJECT = "sieve-probe"
-VERSION = "0.1.0"
+VERSION = re.search(r'(?m)^version = "([^"]+)"',
+                    (REPO / "pyproject.toml").read_text(
+                        encoding="utf-8")).group(1)
 
 
 def read(path):
@@ -184,8 +186,8 @@ class ReleaseWorkflow(unittest.TestCase):
             "sha256sum *.whl *.tar.gz > SHA256SUMS.txt",
             "sha256sum -c SHA256SUMS.txt",
             "python tools/check_release_assets.py --assets-dir release-assets",
-            "python tools/check_release_assets.py \\\n"
-            "            --release-json releases.json --tag \"$GITHUB_REF_NAME\"",
+            "python tools/check_release_assets.py --release-json "
+            "releases.json --tag \"$GITHUB_REF_NAME\"; then exit 0; fi",
             "actions/attest-build-provenance",
             "gh release create \"$GITHUB_REF_NAME\"",
             "--draft --verify-tag",

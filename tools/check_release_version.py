@@ -1,8 +1,9 @@
+#!/usr/bin/env python3
 """check_release_version.py — verify that the tag version matches the artifacts.
 
-    python tools/check_release_version.py --tag v0.0.1 --dist dist
+    python tools/check_release_version.py --tag v0.2.0 --dist dist
 
-- The tag has the form `v<version>` (for example, v0.0.1).
+- The tag has the form `v<version>` (for example, v0.2.0).
 - `<name>-<version>-py3-none-any.whl` and `<name>-<version>.tar.gz` exist in
   dist/, where <name> is the project name from pyproject.toml with `-`
   replaced by `_` (override with `--name`).
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def project_prefix(name=None):
-    """Return the file-name prefix of the artifacts (`sieve_example`)."""
+    """Return the file-name prefix of the artifacts (`sieve_probe`)."""
     if name is None:
         text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
         m = re.search(r'^name = "([^"]+)"', text, re.M)

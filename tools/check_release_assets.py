@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """check_release_assets.py — verify that the Release assets are complete.
 
 Two modes:

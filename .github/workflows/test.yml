@@ -76,17 +76,22 @@ jobs:
           python -m build
       - name: fresh venv install and version output
         run: |
+          VERSION=$(python -c 'import re; print(re.search(r"(?m)^version = \"([^\"]+)\"", open("pyproject.toml").read()).group(1))')
+          echo "version $VERSION (from pyproject.toml)"
           python -m venv .fresh-venv
-          .fresh-venv/bin/python -m pip install --no-index dist/*.whl
+          .fresh-venv/bin/python -m pip install --no-index "dist/sieve_probe-${VERSION}-py3-none-any.whl"
           .fresh-venv/bin/python -m sieve_probe --version
       - name: verify METADATA (no runtime deps)
         run: |
-          python - <<'PY'
-          import glob, zipfile
-          wheel = glob.glob("dist/*.whl")[0]
-          with zipfile.ZipFile(wheel) as zf:
-              name = next(n for n in zf.namelist() if n.endswith("METADATA"))
-              meta = zf.read(name).decode("utf-8")
+          VERSION=$(python -c 'import re; print(re.search(r"(?m)^version = \"([^\"]+)\"", open("pyproject.toml").read()).group(1))')
+          VERSION="$VERSION" python - <<'PY'
+          import os
+          import zipfile
+          version = os.environ["VERSION"]
+          with zipfile.ZipFile(f"dist/sieve_probe-{version}-py3-none-any.whl") as zf:
+              meta = zf.read(f"sieve_probe-{version}.dist-info/METADATA").decode("utf-8")
+          assert "Name: sieve-probe" in meta
+          assert f"Version: {version}" in meta
           assert "License-Expression: MIT" in meta
           assert "Requires-Dist:" not in meta
           print("metadata ok")
