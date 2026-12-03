@@ -1,0 +1,253 @@
+{
+  "hashes": {
+    "battery_json": "bdd5b09074cb486cf0a8620ae4b20ed8ec72b66b4e73f0cb200c8352824c07e7",
+    "battery_text": "76895c7526a6dc7fb77c9cf99327b1ae812a2bb00e89a9e315250bdc6d9c99a9",
+    "compare_1ref_text": "836d889afb401d050d079fa2e4a5b877eddb33ac4dd30527470b464d80e15268",
+    "compare_2ref_text": "9f9c4485a20b549a2669f7e737a75544445bf5620e178040e6973c6c95df3645",
+    "validate_O": "8f1739578bdd7f193aab6c2197f286fef726449a61ae5a08abfd97466e1e3432",
+    "validate_battery": "5d6046b2948324d030a2262d26e1ee4965e0f903cfa5d4c3182f1af8a8d04e9d"
+  },
+  "json": {
+    "compare_1ref": {
+      "common_cells": 12,
+      "inputs": [
+        {
+          "file": "O.json",
+          "name": "observation",
+          "role": "observation",
+          "sha256": "8612dd979d60a639fc083dc2171930b1b861e4afde300b38ad8ea43f0a7586f1"
+        },
+        {
+          "file": "A.json",
+          "name": "A",
+          "role": "reference",
+          "sha256": "0033d04e8f23cc1633332ebcede2af7b6e425b8695419c230841f6ebbdadedd6"
+        }
+      ],
+      "min_cells": 8,
+      "min_samples": 20,
+      "nearest": "nearest_is_declared",
+      "per_cell": [
+        {
+          "cell": "p01",
+          "distances": {
+            "A": "0.000000"
+          }
+        },
+        {
+          "cell": "p02",
+          "distances": {
+            "A": "0.000000"
+          }
+        },
+        {
+          "cell": "p03",
+          "distances": {
+            "A": "0.000000"
+          }
+        },
+        {
+          "cell": "p04",
+          "distances": {
+            "A": "0.000000"
+          }
+        },
+        {
+          "cell": "p05",
+          "distances": {
+            "A": "0.000000"
+          }
+        },
+        {
+          "cell": "p06",
+          "distances": {
+            "A": "0.000000"
+          }
+        },
+        {
+          "cell": "p07",
+          "distances": {
+            "A": "0.066654"
+          }
+        },
+        {
+          "cell": "p08",
+          "distances": {
+            "A": "0.066654"
+          }
+        },
+        {
+          "cell": "p09",
+          "distances": {
+            "A": "0.066654"
+          }
+        },
+        {
+          "cell": "p10",
+          "distances": {
+            "A": "0.066654"
+          }
+        },
+        {
+          "cell": "p11",
+          "distances": {
+            "A": "0.066654"
+          }
+        },
+        {
+          "cell": "p12",
+          "distances": {
+            "A": "0.066654"
+          }
+        }
+      ],
+      "probe_version": 1,
+      "references": [
+        {
+          "distance": "0.033327",
+          "name": "A",
+          "rank": 1,
+          "s_ref": "0.034852"
+        }
+      ],
+      "s_obs": "0.079681",
+      "status": "within_noise_allowance"
+    },
+    "compare_2ref": {
+      "common_cells": 12,
+      "inputs": [
+        {
+          "file": "O.json",
+          "name": "observation",
+          "role": "observation",
+          "sha256": "8612dd979d60a639fc083dc2171930b1b861e4afde300b38ad8ea43f0a7586f1"
+        },
+        {
+          "file": "A.json",
+          "name": "A",
+          "role": "reference",
+          "sha256": "0033d04e8f23cc1633332ebcede2af7b6e425b8695419c230841f6ebbdadedd6"
+        },
+        {
+          "file": "B.json",
+          "name": "B",
+          "role": "reference",
+          "sha256": "ae2ada4a2f1d61d1e7ef936a826f672db01cb747695202b2f0e9d29825013a42"
+        }
+      ],
+      "min_cells": 8,
+      "min_samples": 20,
+      "nearest": "nearest_is_declared",
+      "per_cell": [
+        {
+          "cell": "p01",
+          "distances": {
+            "A": "0.000000",
+            "B": "0.191165"
+          }
+        },
+        {
+          "cell": "p02",
+          "distances": {
+            "A": "0.000000",
+            "B": "0.191165"
+          }
+        },
+        {
+          "cell": "p03",
+          "distances": {
+            "A": "0.000000",
+            "B": "0.191165"
+          }
+        },
+        {
+          "cell": "p04",
+          "distances": {
+            "A": "0.000000",
+            "B": "0.191165"
+          }
+        },
+        {
+          "cell": "p05",
+          "distances": {
+            "A": "0.000000",
+            "B": "0.191165"
+          }
+        },
+        {
+          "cell": "p06",
+          "distances": {
+            "A": "0.000000",
+            "B": "0.191165"
+          }
+        },
+        {
+          "cell": "p07",
+          "distances": {
+            "A": "0.066654",
+            "B": "0.034852"
+          }
+        },
+        {
+          "cell": "p08",
+          "distances": {
+            "A": "0.066654",
+            "B": "0.034852"
+          }
+        },
+        {
+          "cell": "p09",
+          "distances": {
+            "A": "0.066654",
+            "B": "0.034852"
+          }
+        },
+        {
+          "cell": "p10",
+          "distances": {
+            "A": "0.066654",
+            "B": "0.034852"
+          }
+        },
+        {
+          "cell": "p11",
+          "distances": {
+            "A": "0.066654",
+            "B": "0.034852"
+          }
+        },
+        {
+          "cell": "p12",
+          "distances": {
+            "A": "0.066654",
+            "B": "0.034852"
+          }
+        }
+      ],
+      "probe_version": 1,
+      "references": [
+        {
+          "distance": "0.033327",
+          "name": "A",
+          "rank": 1,
+          "s_ref": "0.034852"
+        },
+        {
+          "distance": "0.113008",
+          "name": "B",
+          "rank": 2,
+          "s_ref": "0.236453"
+        }
+      ],
+      "s_obs": "0.079681",
+      "status": "within_noise_allowance"
+    }
+  },
+  "texts": {
+    "compare_1ref_text": "common cells: 12\ns_obs: 0.079681\nreference A: distance 0.033327 s_ref 0.034852 rank 1\nstatus: within_noise_allowance\nnearest: nearest_is_declared\n",
+    "compare_2ref_text": "common cells: 12\ns_obs: 0.079681\nreference A: distance 0.033327 s_ref 0.034852 rank 1\nreference B: distance 0.113008 s_ref 0.236453 rank 2\nstatus: within_noise_allowance\nnearest: nearest_is_declared\n",
+    "compare_2ref_text_b": "common cells: 12\ns_obs: 0.079681\nreference A: distance 0.033327 s_ref 0.034852 rank 1\nreference B: distance 0.113008 s_ref 0.236453 rank 2\nstatus: within_noise_allowance\nnearest: nearest_is_other\n",
+    "validate_O": "format_ok: observation (12 cells, 120 samples)\n",
+    "validate_battery": "format_ok: battery (12 cells)\n"
+  }
+}
