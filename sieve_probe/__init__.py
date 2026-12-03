@@ -2,4 +2,4 @@
 reference distributions the user declares, as reproducible numbers and
 closed words. Standard library only; nothing is collected."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

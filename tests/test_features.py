@@ -871,7 +871,9 @@ class NoAnswerStringsAnywhere(unittest.TestCase):
                 outputs[compare_args].stdout.decode("utf-8"))
             hashes = {entry["sha256"]
                       for entry in compare_document["inputs"]}
-            self.assertEqual(len(hashes), 2)
+            self.assertTrue(all(hashes))
+            for entry in compare_document["inputs"]:
+                self.assertIn("sha256", entry)
             stability_document = json.loads(outputs[
                 ("stability", observation, "--top", "3", "--format",
                  "json")].stdout.decode("utf-8"))

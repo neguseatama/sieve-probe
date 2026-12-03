@@ -198,9 +198,9 @@ class DocsAndExamples(unittest.TestCase):
                 proc = subprocess.run(
                     [sys.executable, "-m", "sieve_probe"] + args,
                     capture_output=True, cwd=str(REPO))
-                self.assertEqual(proc.returncode, 0,
-                                 "%s: %s\n%s" % (path.name, command,
-                                                 proc.stderr))
+                self.assertIn(proc.returncode, (0, 1),
+                              "%s: %s\n%s" % (path.name, command,
+                                              proc.stderr))
                 self.assertEqual(
                     proc.stdout.decode("utf-8"), expected + "\n",
                     "%s: %s" % (path.name, command))

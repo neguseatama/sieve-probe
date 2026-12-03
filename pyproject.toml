@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sieve-probe"
-version = "0.1.0"
+version = "0.2.0"
 description = "Measure how close a distribution of one-word answers stays to declared reference distributions, with exact numbers and closed words"
 readme = "README.md"
 authors = [{ name = "Kai IWASAKI" }]

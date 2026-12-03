@@ -1,28 +1,44 @@
-"""The command line of sieve-probe: battery, validate and compare.
+"""The command line of sieve-probe: battery, validate, compare, stability
+and series.
 
 Exit codes: 0 = the observation sits within the allowance with the declared
-reference nearest; 1 = any other observation result; 2 = a usage error, a
-format error, or too few samples. The output carries counts, distances,
-hashes and closed words only; no answer string is ever printed. Everything
-is written as UTF-8 bytes, so the output does not depend on the locale.
+reference nearest (compare and series: every row); 1 = any other
+observation result; 2 = a usage error, a format error, or too few samples.
+The output carries counts, distances, hashes and closed words only; no
+answer string is ever printed. Everything is written as UTF-8 bytes, so
+the output does not depend on the locale.
 """
 
 import argparse
 import hashlib
 import json
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 from . import __version__
-from .engine import compare
+from .checks import against_findings, lint_battery
+from .engine import (MEASURED, NEAREST_DECLARED, TOO_FEW, WITHIN, cell_noise,
+                     compare, margin_of, parity_noise)
 from .fixedmath import format6
-from .inputs import (FormatError, build_battery, load_observation,
-                     validate_file)
+from .inputs import (FormatError, build_battery, build_observation,
+                     load_observation, parse_json, read_bytes, validate_file)
 from .publicdata import BATTERY_NAME, bundled_battery_bytes
 
 MIN_SAMPLES = 20
 MIN_CELLS = 8
+STABILITY_MIN_SAMPLES = 10
+STABILITY_MIN_CELLS = 8
 OBSERVATION_NAME = "observation"
+
+# the closed usage words
+MISSING_REFERENCE = "missing_reference"
+DUPLICATE_REFERENCE_NAME = "duplicate_reference_name"
+INVALID_REFERENCE_SPEC = "invalid_reference_spec"
+DECLARED_NOT_IN_REFERENCES = "declared_not_in_references"
+INVALID_THRESHOLD = "invalid_threshold"
+LINT_NEEDS_BATTERY = "lint_needs_battery"
+AGAINST_NEEDS_OBSERVATION = "against_needs_observation"
 
 
 class UsageError(Exception):
@@ -51,14 +67,15 @@ def command_battery(format_name):
     return 0
 
 
-def command_validate(path):
-    kind, cells, samples = validate_file(path)
-    if kind == "observation":
-        emit("format_ok: observation (%d cells, %d samples)\n"
-             % (cells, samples))
-    else:
-        emit("format_ok: battery (%d cells)\n" % cells)
-    return 0
+def file_sha(path):
+    """The base file name and the sha256 of one input file."""
+    data = Path(path).read_bytes()
+    return {"file": Path(path).name,
+            "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def input_entry(path, name, role):
+    return dict(file_sha(path), role=role, name=name)
 
 
 def parse_references(specs):
@@ -68,39 +85,93 @@ def parse_references(specs):
     for spec in specs:
         name, separator, value = spec.partition("=")
         if not separator or not name or not value:
-            raise UsageError("invalid_reference_spec")
+            raise UsageError(INVALID_REFERENCE_SPEC)
         if name in names:
-            raise UsageError("duplicate_reference_name")
+            raise UsageError(DUPLICATE_REFERENCE_NAME)
         names.append(name)
         paths[name] = value
     if not names:
-        raise UsageError("missing_reference")
+        raise UsageError(MISSING_REFERENCE)
     return names, paths
 
 
-def input_entry(path, name, role):
-    data = Path(path).read_bytes()
-    return {"role": role, "name": name, "file": Path(path).name,
-            "sha256": hashlib.sha256(data).hexdigest()}
+def format_signed(value):
+    """Six decimals with an explicit sign for every nonzero value."""
+    if value > 0:
+        return "+" + format6(value)
+    if value < 0:
+        return "-" + format6(-value)
+    return format6(value)
 
 
-def compare_text(result):
+def load_battery(spec):
+    """A battery from the bundled name or from a file: (cells, entry)."""
+    if spec == BATTERY_NAME:
+        raw = bundled_battery_bytes()
+        return build_battery(json.loads(raw.decode("utf-8"))), {
+            "name": BATTERY_NAME,
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        }
+    raw = read_bytes(spec)
+    return build_battery(parse_json(raw)), {
+        "name": Path(spec).name,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+
+
+def top_cell_entries(result, observation, declared_record, declared_name,
+                     count):
+    """The cells with the largest distance to the declared reference.
+
+    The order is the distance, descending, with equal distances in
+    ascending cell id order; the noise_ref value is the cell noise of the
+    declared reference.
+    """
+    declared = next(entry for entry in result["references"]
+                    if entry["name"] == declared_name)
+    cells = result["cells"]
+    ordered = sorted(
+        cells, key=lambda cell: (-declared["per_cell"][cell], cell))
+    total = len(cells)
+    return [{"cell": cell,
+             "distance": declared["per_cell"][cell],
+             "contribution": declared["per_cell"][cell] / total,
+             "noise_obs": cell_noise(observation.cells, cell),
+             "noise_ref": cell_noise(declared_record.cells, cell)}
+            for cell in ordered[:count]]
+
+
+def compare_text(result, margin=None, top=None, declared_name=None):
     lines = ["common cells: %d" % len(result["cells"])]
-    if result["status"] == "too_few_samples":
-        lines.append("status: too_few_samples")
-        lines.append("nearest: too_few_samples")
+    if result["status"] == TOO_FEW:
+        lines.append("status: %s" % TOO_FEW)
+        lines.append("nearest: %s" % TOO_FEW)
         return "\n".join(lines) + "\n"
     lines.append("s_obs: %s" % format6(result["s_obs"]))
     for entry in result["references"]:
         lines.append("reference %s: distance %s s_ref %s rank %d"
                      % (entry["name"], format6(entry["distance"]),
                         format6(entry["noise"]), entry["rank"]))
+    if margin:
+        lines.append("margin: %s %s %s"
+                     % (margin["next"], format_signed(margin["value"]),
+                        margin["word"]))
+    if top:
+        lines.append("top cells (declared %s):" % declared_name)
+        for entry in top:
+            lines.append(
+                "%s distance %s contribution %s noise_obs %s noise_ref %s"
+                % (entry["cell"], format6(entry["distance"]),
+                   format6(entry["contribution"]),
+                   format6(entry["noise_obs"]),
+                   format6(entry["noise_ref"])))
     lines.append("status: %s" % result["status"])
     lines.append("nearest: %s" % result["nearest"])
     return "\n".join(lines) + "\n"
 
 
-def compare_json(result, inputs):
+def compare_json(result, inputs, margin=None, top=None, noise_obs=None,
+                 noise_ref=None):
     document = {
         "probe_version": 1,
         "inputs": inputs,
@@ -110,7 +181,7 @@ def compare_json(result, inputs):
         "status": result["status"],
         "nearest": result["nearest"],
     }
-    if result["status"] != "too_few_samples":
+    if result["status"] != TOO_FEW:
         document["s_obs"] = format6(result["s_obs"])
         document["references"] = [
             {"name": entry["name"],
@@ -121,10 +192,29 @@ def compare_json(result, inputs):
         ]
         document["per_cell"] = [
             {"cell": cell,
+             "noise_obs": format6(noise_obs[cell]),
+             "noise_ref": {name: format6(noise_ref[name][cell])
+                           for name in noise_ref},
              "distances": {entry["name"]: format6(entry["per_cell"][cell])
                            for entry in result["references"]}}
             for cell in result["cells"]
         ]
+        if margin:
+            document["margin"] = {
+                "next": margin["next"],
+                "next_distance": format6(margin["next_distance"]),
+                "value": format_signed(margin["value"]),
+                "word": margin["word"],
+            }
+        if top:
+            document["top_cells"] = [
+                {"cell": entry["cell"],
+                 "distance": format6(entry["distance"]),
+                 "contribution": format6(entry["contribution"]),
+                 "noise_obs": format6(entry["noise_obs"]),
+                 "noise_ref": format6(entry["noise_ref"])}
+                for entry in top
+            ]
     return json.dumps(document, ensure_ascii=True, indent=2,
                       sort_keys=True) + "\n"
 
@@ -132,9 +222,9 @@ def compare_json(result, inputs):
 def command_compare(args):
     names, paths = parse_references(args.reference)
     if args.declare not in names:
-        raise UsageError("declared_not_in_references")
-    if args.min_samples < 1 or args.min_cells < 1:
-        raise UsageError("invalid_threshold")
+        raise UsageError(DECLARED_NOT_IN_REFERENCES)
+    if args.min_samples < 1 or args.min_cells < 1 or args.top < 0:
+        raise UsageError(INVALID_THRESHOLD)
     observation = load_observation(args.observation)
     references = []
     for name in names:
@@ -146,16 +236,267 @@ def command_compare(args):
     inputs = [input_entry(args.observation, OBSERVATION_NAME, "observation")]
     for name in names:
         inputs.append(input_entry(paths[name], name, "reference"))
+    margin = None
+    top = []
+    noise_obs = {}
+    noise_ref = {}
+    if result["status"] != TOO_FEW:
+        margin = margin_of(result, args.declare)
+        noise_obs = {cell: cell_noise(observation.cells, cell)
+                     for cell in result["cells"]}
+        records = {reference.name: reference for reference in references}
+        noise_ref = {name: {cell: cell_noise(records[name].cells, cell)
+                            for cell in result["cells"]}
+                     for name in names}
+        if args.top > 0:
+            top = top_cell_entries(result, observation,
+                                   records[args.declare], args.declare,
+                                   args.top)
     if args.format == "json":
-        emit(compare_json(result, inputs))
+        emit(compare_json(result, inputs, margin, top, noise_obs, noise_ref))
     else:
-        emit(compare_text(result))
-    if result["status"] == "too_few_samples":
+        emit(compare_text(result, margin, top, args.declare))
+    if result["status"] == TOO_FEW:
         return 2
-    if (result["status"] == "within_noise_allowance"
-            and result["nearest"] == "nearest_is_declared"):
+    if (result["status"] == WITHIN
+            and result["nearest"] == NEAREST_DECLARED):
         return 0
     return 1
+
+
+def command_validate(args):
+    kind, cells, samples = validate_file(args.file)
+    lint = []
+    against = []
+    battery_cells = None
+    battery_entry = None
+    if args.against is not None:
+        if kind != "observation":
+            raise UsageError(AGAINST_NEEDS_OBSERVATION)
+        battery_cells, battery_entry = load_battery(args.against)
+        observation = load_observation(args.file)
+        against = against_findings(observation.cells,
+                                   [cell for cell, _ in battery_cells])
+    if args.lint:
+        if args.against is None:
+            if kind != "battery":
+                raise UsageError(LINT_NEEDS_BATTERY)
+            battery_cells, battery_entry = load_battery(args.file)
+        lint = lint_battery(battery_cells)
+    lines = []
+    if kind == "observation":
+        lines.append("format_ok: observation (%d cells, %d samples)"
+                     % (cells, samples))
+    else:
+        lines.append("format_ok: battery (%d cells)" % cells)
+    for first, second, word, value in lint:
+        if value is None:
+            lines.append("%s %s %s" % (word, first, second))
+        else:
+            lines.append("%s %s %s %s"
+                         % (word, first, second, format6(value)))
+    for cell_id, word in against:
+        lines.append("%s %s" % (word, cell_id))
+    if args.format == "json":
+        document = {
+            "probe_version": 1,
+            "command": "validate",
+            "input": file_sha(args.file),
+            "kind": kind,
+            "cells": cells,
+            "samples": samples,
+        }
+        if battery_entry is not None:
+            document["battery"] = battery_entry
+        if args.lint:
+            document["lint"] = [
+                {"word": word, "cells": [first, second]}
+                if value is None else
+                {"word": word, "cells": [first, second],
+                 "jaccard": format6(value)}
+                for first, second, word, value in lint]
+        if args.against is not None:
+            document["against"] = [{"word": word, "cell": cell}
+                                   for cell, word in against]
+        emit(json.dumps(document, ensure_ascii=True, indent=2,
+                        sort_keys=True) + "\n")
+    else:
+        emit("\n".join(lines) + "\n")
+    return 1 if (lint or against) else 0
+
+
+def mode_share(data):
+    """The share of the most frequent answer, as an exact fraction."""
+    return Fraction(max(data.counts.values()), data.total)
+
+
+def command_stability(args):
+    if args.min_samples < 1 or args.min_cells < 1 or args.top < 0:
+        raise UsageError(INVALID_THRESHOLD)
+    observation = load_observation(args.file)
+    targets = sorted(cell for cell, data in observation.cells.items()
+                     if data.total >= args.min_samples)
+    measured = len(targets) >= args.min_cells
+    lines = ["cells: %d" % len(targets)]
+    per_cell = []
+    top = []
+    noise = None
+    if measured:
+        noise = parity_noise(observation.cells, targets)
+        lines.append("noise: %s" % format6(noise))
+        per_cell = [{"cell": cell,
+                     "noise": format6(cell_noise(observation.cells, cell)),
+                     "mode_share": format6(mode_share(observation.cells[cell])),
+                     "distinct": len(observation.cells[cell].counts),
+                     "samples": observation.cells[cell].total}
+                    for cell in targets]
+        if args.top > 0:
+            ordered = sorted(
+                targets,
+                key=lambda cell: (-cell_noise(observation.cells, cell),
+                                  cell))
+            top = ordered[:args.top]
+            lines.append("top cells:")
+            entries = {entry["cell"]: entry for entry in per_cell}
+            for cell in top:
+                entry = entries[cell]
+                lines.append(
+                    "%s noise %s mode_share %s distinct %d samples %d"
+                    % (cell, entry["noise"], entry["mode_share"],
+                       entry["distinct"], entry["samples"]))
+        lines.append("status: %s" % MEASURED)
+    else:
+        lines.append("status: %s" % TOO_FEW)
+    if args.format == "json":
+        document = {
+            "probe_version": 1,
+            "command": "stability",
+            "input": file_sha(args.file),
+            "min_samples": args.min_samples,
+            "min_cells": args.min_cells,
+            "cells": len(targets),
+            "status": MEASURED if measured else TOO_FEW,
+            "per_cell": per_cell,
+        }
+        if measured:
+            document["noise"] = format6(noise)
+        emit(json.dumps(document, ensure_ascii=True, indent=2,
+                        sort_keys=True) + "\n")
+    else:
+        emit("\n".join(lines) + "\n")
+    return 0 if measured else 2
+
+
+def series_row_text(position, path, label, collected, result, margin,
+                    declared_name):
+    prefix = "row %d %s label=%s collected_on=%s" % (
+        position, Path(path).name,
+        label if label is not None else "-",
+        collected if collected is not None else "-")
+    if result["status"] == TOO_FEW:
+        return "%s status %s" % (prefix, TOO_FEW)
+    declared = next(entry for entry in result["references"]
+                    if entry["name"] == declared_name)
+    row = ("%s common_cells %d s_obs %s distance %s s_ref %s status %s "
+           "nearest %s"
+           % (prefix, len(result["cells"]), format6(result["s_obs"]),
+              format6(declared["distance"]), format6(declared["noise"]),
+              result["status"], result["nearest"]))
+    if margin:
+        row += " margin %s %s" % (format_signed(margin["value"]),
+                                  margin["word"])
+    return row
+
+
+def series_row_json(position, path, label, collected, result, margin,
+                    declared_name):
+    row = {"index": position, "file": Path(path).name,
+           "label": label, "collected_on": collected}
+    if result["status"] == TOO_FEW:
+        row["common_cells"] = len(result["cells"])
+        row["status"] = TOO_FEW
+        row["nearest"] = TOO_FEW
+        return row
+    declared = next(entry for entry in result["references"]
+                    if entry["name"] == declared_name)
+    row["common_cells"] = len(result["cells"])
+    row["status"] = result["status"]
+    row["nearest"] = result["nearest"]
+    row["s_obs"] = format6(result["s_obs"])
+    row["distance"] = format6(declared["distance"])
+    row["s_ref"] = format6(declared["noise"])
+    if margin:
+        row["margin"] = {
+            "next": margin["next"],
+            "next_distance": format6(margin["next_distance"]),
+            "value": format_signed(margin["value"]),
+            "word": margin["word"],
+        }
+    return row
+
+
+def command_series(args):
+    names, paths = parse_references(args.reference)
+    if args.declare not in names:
+        raise UsageError(DECLARED_NOT_IN_REFERENCES)
+    if args.min_samples < 1 or args.min_cells < 1:
+        raise UsageError(INVALID_THRESHOLD)
+    # everything is loaded before anything is printed: a format error
+    # leaves the output empty
+    observations = []
+    labels = []
+    for path in args.observation:
+        raw = read_bytes(path)
+        document = parse_json(raw)
+        observations.append(build_observation(document))
+        meta = document.get("meta") or {}
+        labels.append((meta.get("label"), meta.get("collected_on")))
+    references = []
+    for name in names:
+        reference = load_observation(paths[name])
+        reference.name = name
+        references.append(reference)
+    inputs = []
+    for path in args.observation:
+        entry = file_sha(path)
+        inputs.append({"role": "observation", "name": entry["file"],
+                       "file": entry["file"], "sha256": entry["sha256"]})
+    for name in names:
+        inputs.append(input_entry(paths[name], name, "reference"))
+    text_rows = []
+    json_rows = []
+    saw_too_few = False
+    saw_other = False
+    for position, path in enumerate(args.observation, 1):
+        result = compare(observations[position - 1], references,
+                         args.declare, args.min_samples, args.min_cells)
+        margin = (margin_of(result, args.declare)
+                  if result["status"] != TOO_FEW else None)
+        label, collected = labels[position - 1]
+        text_rows.append(series_row_text(position, path, label, collected,
+                                         result, margin, args.declare))
+        json_rows.append(series_row_json(position, path, label, collected,
+                                         result, margin, args.declare))
+        if result["status"] == TOO_FEW:
+            saw_too_few = True
+        elif (result["status"] != WITHIN
+                or result["nearest"] != NEAREST_DECLARED):
+            saw_other = True
+    if args.format == "json":
+        document = {
+            "probe_version": 1,
+            "command": "series",
+            "declared": args.declare,
+            "inputs": inputs,
+            "rows": json_rows,
+        }
+        emit(json.dumps(document, ensure_ascii=True, indent=2,
+                        sort_keys=True) + "\n")
+    else:
+        emit("\n".join(text_rows) + "\n")
+    if saw_too_few:
+        return 2
+    return 1 if saw_other else 0
 
 
 def build_parser():
@@ -175,6 +516,13 @@ def build_parser():
     validate = commands.add_parser(
         "validate", help="check one observation or battery file")
     validate.add_argument("file")
+    validate.add_argument("--lint", action="store_true",
+                          help="compare the prompts of a battery")
+    validate.add_argument("--against", metavar="BATTERY",
+                          help="compare the cell ids of an observation with "
+                               "a battery (public-1 or a battery file)")
+    validate.add_argument("--format", choices=["text", "json"],
+                          default="text")
     compare_parser = commands.add_parser(
         "compare",
         help="compare one recording with one or more references")
@@ -186,8 +534,35 @@ def build_parser():
                                 default=MIN_SAMPLES, metavar="N")
     compare_parser.add_argument("--min-cells", type=int, default=MIN_CELLS,
                                 metavar="N")
+    compare_parser.add_argument("--top", type=int, default=0, metavar="N",
+                                help="list the N cells with the largest "
+                                     "distance to the declared reference")
     compare_parser.add_argument("--format", choices=["text", "json"],
                                 default="text")
+    stability = commands.add_parser(
+        "stability",
+        help="measure the noise of one recording without references")
+    stability.add_argument("file")
+    stability.add_argument("--min-samples", type=int,
+                           default=STABILITY_MIN_SAMPLES, metavar="N")
+    stability.add_argument("--min-cells", type=int,
+                           default=STABILITY_MIN_CELLS, metavar="N")
+    stability.add_argument("--top", type=int, default=0, metavar="N")
+    stability.add_argument("--format", choices=["text", "json"],
+                          default="text")
+    series = commands.add_parser(
+        "series",
+        help="arrange several recordings, in the given order, as compare "
+             "rows against the same references")
+    series.add_argument("observation", nargs="+", metavar="OBS")
+    series.add_argument("--reference", action="append", default=[],
+                        metavar="NAME=FILE")
+    series.add_argument("--declare", required=True, metavar="NAME")
+    series.add_argument("--min-samples", type=int, default=MIN_SAMPLES,
+                        metavar="N")
+    series.add_argument("--min-cells", type=int, default=MIN_CELLS,
+                        metavar="N")
+    series.add_argument("--format", choices=["text", "json"], default="text")
     return parser
 
 
@@ -198,7 +573,11 @@ def main(argv=None):
         if args.command == "battery":
             return command_battery(args.format)
         if args.command == "validate":
-            return command_validate(args.file)
+            return command_validate(args)
+        if args.command == "stability":
+            return command_stability(args)
+        if args.command == "series":
+            return command_series(args)
         return command_compare(args)
     except FormatError as error:
         emit("format_error: %s\n" % error.word)

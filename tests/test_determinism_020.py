@@ -25,6 +25,7 @@ BASELINE = json.loads(
 CELLS = ["p%02d" % n for n in range(1, 13)]
 PA = "aaaabaabab"
 PO2 = "aabababbbb"
+PB = "abbbbbbbab"
 
 
 def run_cli(*args, cwd=None):

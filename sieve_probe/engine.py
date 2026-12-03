@@ -16,6 +16,10 @@ BEYOND = "beyond_noise_allowance"
 NEAREST_DECLARED = "nearest_is_declared"
 NEAREST_OTHER = "nearest_is_other"
 TOO_FEW = "too_few_samples"
+MEASURED = "measured"
+DECLARED_SEPARATED = "declared_separated"
+CONFUSABLE = "confusable"
+OTHER_SEPARATED = "other_separated"
 
 
 def distribution(counts, total):
@@ -57,16 +61,22 @@ def average_distance(sides_a, sides_b, cells):
     return total / len(cells)
 
 
+def cell_noise(cells_data, cell):
+    """The parity distance of one cell: the even-index half against the
+    odd-index half. An empty half contributes probability zero."""
+    data = cells_data[cell]
+    even = distribution(data.even_counts, data.even_total)
+    odd = distribution(data.odd_counts, data.odd_total)
+    return jsd_cell(even, odd)
+
+
 def parity_noise(cells_data, cells):
     """The noise of one recording: split every cell into the even-index and
     the odd-index samples, measure their distance, and average it over the
     shared cells."""
     total = Fraction(0)
     for cell in cells:
-        data = cells_data[cell]
-        even = distribution(data.even_counts, data.even_total)
-        odd = distribution(data.odd_counts, data.odd_total)
-        total += jsd_cell(even, odd)
+        total += cell_noise(cells_data, cell)
     return total / len(cells)
 
 
@@ -92,6 +102,42 @@ def allowance_word(distance, s_obs, s_ref):
     if distance <= s_obs + s_ref:
         return WITHIN
     return BEYOND
+
+
+def margin_word(m, n):
+    """The closed word for the margin rule on exact fractions.
+
+    The margin m separates the declared reference from the nearest other
+    one when it is larger than the allowance n; the other reference
+    separates when m is below minus n; everything in between, including
+    the exact boundaries, stays confusable.
+    """
+    if m > n:
+        return DECLARED_SEPARATED
+    if m < -n:
+        return OTHER_SEPARATED
+    return CONFUSABLE
+
+
+def margin_of(result, declared_name):
+    """The margin between the declared reference and the nearest other one.
+
+    Returns None while there is no other reference. Every value is an
+    exact fraction; the nearest other reference is the one with the
+    smallest distance, and equal distances pick the first name.
+    """
+    entries = result.get("references") or []
+    if len(entries) < 2:
+        return None
+    declared = next(entry for entry in entries
+                    if entry["name"] == declared_name)
+    next_distance, next_name = min(
+        (entry["distance"], entry["name"]) for entry in entries
+        if entry["name"] != declared_name)
+    m = next_distance - declared["distance"]
+    n = result["s_obs"] + declared["noise"]
+    return {"next": next_name, "next_distance": next_distance,
+            "value": m, "allowance": n, "word": margin_word(m, n)}
 
 
 def ranks_and_nearest(names, distances):
