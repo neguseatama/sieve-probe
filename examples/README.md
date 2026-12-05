@@ -12,6 +12,16 @@
   every cell, as response lines in the JSON Lines form that `import`
   reads. The README and [docs/collecting.md](../docs/collecting.md) run
   their `import` examples on it.
+- `responses_gap.jsonl` is a collection that came back one answer short
+  (the public battery with the sample 4 of `p07` absent), and
+  `responses_one.jsonl` is that one answer. `partial.json` is the
+  partial recording that `import --allow-partial` writes from the gap
+  file — it carries a sample sequence gap by design, so `validate`,
+  `compare`, `stability` and `series` refuse it, and `plan --missing`
+  and `merge` are the commands that read it. The Filling the gap
+  section of [docs/collecting.md](../docs/collecting.md) runs the whole
+  flow on these files, and its merge output is byte-identical to
+  `O.json`.
 
 The commands that produced the outputs shown in the README:
 

@@ -1,4 +1,4 @@
-# Sieve Probe v0.3.0
+# Sieve Probe v0.4.0
 
 [English](https://github.com/neguseatama/sieve-probe/blob/main/README.md) | 日本語
 
@@ -27,8 +27,11 @@ AI モデルの接続先が、宣言したモデルと同じような答え方�
 `plan` と `import` が、収集の両端を JSON Lines のファイル 2 つで繋ぎます。
 `plan` が依頼の行を書き、収集用のスクリプトが各行の文面を送って回答ごとに
 1 行を書き、`import` が回答を問題集に対して検査して観測ファイルにしま
-す。どの API を、何度、どの再試行で呼ぶかは、利用者の側に残ります。2 つ
-のコマンドが決めるのは、ファイルの形式と、その間の検査だけです。
+す。収集が欠けたまま届いたときは、同じ 2 つのコマンドで残りを埋められま
+す。`plan --missing` が部分的な記録が欠いている依頼の行を出すので、欠けて
+いる分だけを集め直せて、`merge` が欠片を 1 つの完全な観測ファイルに繋げ
+ます。どの API を、何度、どの再試行で呼ぶかは、利用者の側に残ります。
+コマンドが決めるのは、ファイルの形式と、その間の検査だけです。
 
 <!-- probe-example: plan public-1 --samples 1 -->
 
@@ -73,17 +76,26 @@ imported: 12 cells, 36 samples (imported.json)
 - `sieve-probe battery [--format text|json]` — 同梱の問題集を出します。
   回答を集める際の文面になります。問題集は出発点で、最適とは主張しません。
   問いの追加は、版を上げて行います。
-- `sieve-probe plan BATTERY --samples N [--order cell|round] [-o FILE]` —
-  問題集の標本ごとに依頼の行を 1 行出します（JSON Lines: `cell`、
-  `prompt`、`sample`）。`--order cell` はセルごと、`--order round` は同じ
-  時点の標本をセルの間に散らします。`-o` で新しいファイルへ書きます。既
-  存のファイルは拒まれます（`output_exists`）。
+- `sieve-probe plan BATTERY --samples N [--missing PARTIAL]
+  [--order cell|round] [-o FILE]` — 問題集の標本ごとに依頼の行を 1 行出し
+  ます（JSON Lines: `cell`、`prompt`、`sample`）。`--order cell` はセルご
+  と、`--order round` は同じ時点の標本をセルの間に散らします。
+  `--missing PARTIAL` を付けると、部分的な記録が欠いている行だけを出しま
+  す。`-o` で新しいファイルへ書きます。既存のファイルは拒まれます
+  （`output_exists`）。
 - `sieve-probe import RESPONSES --battery BATTERY --label LABEL
   --collected-on YYYY-MM-DD -o OUT [--samples N] [--allow-partial]` —
   集めた回答の行を問題集に対して検査し、観測ファイルにします。指摘は 6
   つの閉じた語（`bad_line`、`unknown_cell`、`duplicate_response`、
   `prompt_mismatch`、`empty_answer`、`missing_response`）で、指摘が 1 つ
   でもあれば何も書かず、`--allow-partial` では欠落だけを許します。
+- `sieve-probe merge INPUT INPUT [INPUT ...] --label LABEL
+  --collected-on YYYY-MM-DD -o OUT [--allow-partial]` — 2 つ以上の観測
+  ファイル（抜けを運んでいてよい）を 1 つの観測ファイルに繋げます。
+  samples は (cell, sample) の昇順、回答は入力が運ぶままの形、meta は
+  オプションから、出力のバイトは入力の順に依りません。指摘は 2 つの閉じ
+  た語（`overlapping_sample`、`missing_response`）で、指摘が 1 つでも
+  あれば何も書かず、`--allow-partial` では欠落だけを許します。
 - `sieve-probe validate FILE [--lint] [--against BATTERY]
   [--format text|json]` — 観測ファイルか問題集ファイルを検査します。形式の
   誤りは、閉じた理由の語をちょうど 1 つで示します。`--lint` は問題集の
@@ -105,7 +117,10 @@ imported: 12 cells, 36 samples (imported.json)
 [examples/](examples) の記録です。`A.json` と `B.json` は 2 件の参照の
 記録、`O.json` は `p01`..`p06` が `A` に従い `p07`..`p12` が別のパターンに
 従う記録、`battery.json` は同梱の問題集 `public-1` のバイト単位の複製、
-`responses.jsonl` は全セルの最初の 3 標本の小さな収集です。
+`responses.jsonl` は全セルの最初の 3 標本の小さな収集です。さらに
+[docs/collecting.ja.md](docs/collecting.ja.md) の欠けを埋める流れは、
+`responses_gap.jsonl` と `responses_one.jsonl` と、1 標本だけ欠けている
+部分的な記録 `partial.json`（設計上の欠けです）の上を走ります。
 ファイルはリポジトリとソース配布物に同梱されるので、コマンドはそのまま
 再実行できます。
 
@@ -268,14 +283,14 @@ row 2 A.json label=A collected_on=2026-12-01 common_cells 12 s_obs 0.034852 dist
 ## 終了符号
 
 - `0` — 観測が許容の中にあり、宣言した参照が最も近い（`series` はすべての
-  行）。`import` は、ファイルを書けたとき。
+  行）。`import` と `merge` は、ファイルを書けたとき。
 - `1` — それ以外の観測の結果（`beyond_noise_allowance` か
-  `nearest_is_other`。`stability` は返しません）。`import` は、指摘が書
-  くことを拒んだとき。
+  `nearest_is_other`。`stability` は返しません）。`import` と `merge`
+  は、指摘が書くことを拒んだとき。
 - `2` — 使い方の誤り、形式の誤り、`too_few_samples`。
 
 マージンの語と、`--lint`・`--against` の指摘は、この終了符号を変えません。
-`import` の指摘は変えます: 指摘は終了符号 1 で書くことを拒み、
+`import` と `merge` の指摘は変えます: 指摘は終了符号 1 で書くことを拒み、
 `--allow-partial` は欠落だけを許します。
 
 ## 閉じた語
@@ -303,10 +318,13 @@ row 2 A.json label=A collected_on=2026-12-01 common_cells 12 s_obs 0.034852 dist
 `unknown_cell`・`duplicate_response`・`prompt_mismatch`・`empty_answer`・
 `missing_response`。
 
+結合の指摘の語（この順で出ます）: `overlapping_sample`、および繋げた並び
+に残った穴のために取り込みの語の `missing_response`。
+
 使い方の語: `missing_reference`・`duplicate_reference_name`・
 `invalid_reference_spec`・`declared_not_in_references`・
 `invalid_threshold`・`lint_needs_battery`・`against_needs_observation`・
-`output_exists`。
+`sample_out_of_range`・`output_exists`。
 
 ## 観測ファイルの形
 
@@ -328,6 +346,10 @@ row 2 A.json label=A collected_on=2026-12-01 common_cells 12 s_obs 0.034852 dist
   れた `label` と `collected_on` を `meta` に入れ、samples を (cell,
   sample) の昇順で並べて書きます。
 - `sample` の番号は、セルの中で 0 から始まり、欠けも重複もありません。
+  これがエンジンのすべてのコマンドが読む形です。`import --allow-partial`
+  で書かれた記録は設計上欠けを運びます。そのようなファイルを読むのは
+  `plan --missing` と `merge` の 2 つのコマンドだけで、それ以外はすべて
+  `sample_sequence_gap` で拒み続けます。
 - `answer` は文字列です。回答は数える前に正規化されます: Unicode NFKC、
   小文字化、その後で空白と句読点の閉じた集合を前後だけ取り除く。規則と
   例は [docs/normalization.ja.md](docs/normalization.ja.md) にあります。

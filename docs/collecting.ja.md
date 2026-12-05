@@ -1,11 +1,13 @@
 # plan と import で回答を集める
 
 Sieve Probe は自分では何も収集しません。ネットワークも鍵も依存もありませ
-ん。0.3.0 が足すのは、利用者自身の収集の前後を繋ぐ 2 つのコマンドです。
+ん。収集のコマンド群は、利用者自身の収集の前後を繋ぐ書類仕事です。
 `plan` が問題集を標本ごとの依頼の行に変え、収集用のスクリプトが各行の文面
 を送って回答ごとに 1 行を書き、`import` が回答を検査して、`compare`・
-`stability`・`series` が読む観測ファイルにします。橋渡しは、JSON Lines の
-ファイル 2 つで十分です。
+`stability`・`series` が読む観測ファイルにします。収集が欠けたまま
+届いたときは、`plan --missing` が部分的な記録を読んで足りない依頼だけを
+出し、`merge` が欠けた分を繋げて 1 つの完全な観測ファイルにします。
+橋渡しは、JSON Lines のファイル 2 つで十分です。
 
 ```text
 plan  →  requests.jsonl  →  利用者の収集  →  responses.jsonl  →  import
@@ -20,7 +22,8 @@ plan  →  requests.jsonl  →  利用者の収集  →  responses.jsonl  →  i
 ## 依頼の行
 
 ```
-sieve-probe plan BATTERY --samples N [--order cell|round] [-o FILE]
+sieve-probe plan BATTERY --samples N [--missing PARTIAL]
+  [--order cell|round] [-o FILE]
 ```
 
 - `BATTERY` は同梱の名前 `public-1` か、問題集のファイル（`validate` が
@@ -38,6 +41,9 @@ sieve-probe plan BATTERY --samples N [--order cell|round] [-o FILE]
   ます。どちらの順も乱数を使わず、セルは常に ID の昇順です。
 - `-o` がなければ行は標準出力へ、`-o FILE` なら新しいファイルへ書きます。
   既存のファイルは決して上書きしません（`output_exists`、終了符号 2）。
+- `--missing PARTIAL` は部分的な記録（sample の並びに抜けがあってよい観測
+  ファイル）を読み、その記録が欠いている依頼の行だけを出します。使い方の
+  語と流れは、後の[欠けを埋める](#欠けを埋める)の節にあります。
 
 <!-- probe-example: plan public-1 --samples 1 -->
 
@@ -130,8 +136,146 @@ imported: 12 cells, 120 samples (observation.json)
   (cell, sample) の昇順に並んだ samples、収集のままの回答。
   `--allow-partial` で書いたファイルは設計上 sample の並びに抜けを運ぶ
   ので、読み込まれるときにエンジンが拒みます。部分的な記録は、届いた分の
-  記録であって、比べるための記録ではありません。収集を完成させて、完全な
-  集合をもう一度取り込んでください。
+  記録であって、比べるための記録ではありません。次の節は、そのような
+  ファイルを、二度集め直さずに続きから進めます。
+
+## 欠けを埋める
+
+`--allow-partial` で書かれた記録は、届いた標本だけを運び、届かなかった
+標本の分は何も持っていません。この記録を続けるのが 2 つのコマンドです。
+`plan --missing` は記録が欠いている依頼の行を出し、`merge` は足りる回答
+が揃ったあとで欠片を 1 つの観測ファイルに繋げます。二度集め直すことは
+なく、既存のコマンドは何も変わりません。
+
+```text
+plan → 収集 → import --allow-partial → PARTIAL（標本が欠けている）
+plan --missing PARTIAL → 欠けている依頼 → 収集 →
+                          import --allow-partial → ONE
+merge PARTIAL ONE -o merged.json → 完全な観測ファイル → compare
+```
+
+`plan --missing` は部分的な記録を抜けを許す読み込みで読み、問題集に無い
+セルは `unknown_cell` で、N 以上の sample 番号は `sample_out_of_range`
+で拒みます。どちらも使い方の誤りで、終了符号は 2 で、何も出力しません。
+壊れた部分ファイルは、コマンドが読むどのファイルと同様に、形式の語で
+拒まれます。
+
+同梱のファイルがこの流れ全部を運びます。`examples/responses_gap.jsonl`
+は public 問題集の収集のうち 1 回答だけが欠けて届いたもので、
+`examples/responses_one.jsonl` は欠けていた 1 回答です。
+
+```sh
+python3 -m sieve_probe import examples/responses_gap.jsonl \
+  --battery public-1 --label O --collected-on 2026-12-01 \
+  -o partial.json --allow-partial
+```
+
+```text
+missing_response p07 4
+imported: 12 cells, 119 samples (partial.json)
+```
+
+```sh
+python3 -m sieve_probe plan public-1 --samples 10 --missing partial.json
+```
+
+```text
+{"cell":"p07","prompt":"Name a day of the week. Answer with one word only.","sample":4}
+```
+
+リポジトリは部分的な記録そのものも同梱しています。最初のコマンドが書く
+ファイルが `examples/partial.json` です。何かを作らなくても、欠けている
+依頼はそのまま試せます。
+
+<!-- probe-example: plan public-1 --samples 10 --missing examples/partial.json -->
+
+```text
+{"cell":"p07","prompt":"Name a day of the week. Answer with one word only.","sample":4}
+```
+
+```sh
+python3 -m sieve_probe import examples/responses_one.jsonl \
+  --battery public-1 --label O --collected-on 2026-12-01 \
+  -o one.json --allow-partial
+```
+
+1 回答だけの取り込みは、期待して欠けているスロットを出力してから、
+1 標本の記録を書きます。
+
+```text
+imported: 1 cells, 1 samples (one.json)
+```
+
+```sh
+python3 -m sieve_probe merge partial.json one.json --label O \
+  --collected-on 2026-12-01 -o restored.json
+```
+
+```text
+merged: 12 cells, 120 samples (restored.json)
+```
+
+2 つの欠片は互いに補い合い、label と日付は同梱の記録が運ぶものと同じ
+なので、繋げたファイルは `examples/O.json` とバイト単位で一致します。
+`compare` は README と同じ値を出します。
+
+```sh
+python3 -m sieve_probe compare restored.json \
+  --reference A=examples/A.json --reference B=examples/B.json \
+  --declare A
+```
+
+```text
+common cells: 12
+s_obs: 0.079681
+reference A: distance 0.033327 s_ref 0.034852 rank 1
+reference B: distance 0.113008 s_ref 0.236453 rank 2
+margin: B +0.079681 confusable
+status: within_noise_allowance
+nearest: nearest_is_declared
+```
+
+### merge コマンド
+
+```
+sieve-probe merge INPUT INPUT [INPUT ...] --label LABEL
+  --collected-on YYYY-MM-DD -o OUT [--allow-partial]
+```
+
+- `INPUT` は観測ファイルで、2 つ以上です。読み手は抜けを許す読み込みで、
+  各ファイルは sample の並びに抜けを運んでいてよく、1 つのファイルの中の
+  重複はこれまでどおり形式の誤りです。入力の `meta` は使わず、繋げた
+  ファイルはコマンド線で与えた `--label` と `--collected-on` を運びます
+  （日は実際の暦日で、それ以外は `invalid_threshold`）。
+- 繋げたファイルは観測ファイル（`probe_obs_version: 1`）で、samples は
+  (cell, sample) の昇順、回答は入力が運ぶままの形です。取り除きも書き換え
+  もしません。書き出しは新しいファイルだけ（`output_exists`）で、出力の
+  バイトは入力の順に依りません。
+- 指摘は標準出力に、次の表の順で固定して出ます。出るのはセル ID と
+  sample 番号だけで、回答は決して出ません。
+
+| 語 | 出る形 | 意味 |
+|---|---|---|
+| `overlapping_sample` | `overlapping_sample p05 0` | 同じ (cell, sample) が 2 つ以上の入力にあった — 回答が同じでも |
+| `missing_response` | `missing_response p07 4` | 繋げたあとでも、セルの sample の並びに穴がある |
+
+- 終了符号: 指摘が 1 つでもあれば 1 で、何も書きません。
+  `--allow-partial` を付けると、`missing_response` だけは許され、ある
+  標本だけで観測ファイルを書き、抜けている分を出力して、終了符号は 0 に
+  なります。`overlapping_sample` はこれまでどおり書くことを拒みます。
+  使い方の誤りは 2 です。入力の形式の誤りは、形式の語と一緒に終了符号 2
+  で終わります。
+- 成功すると、標準出力は次の 1 行だけを運びます。
+
+```text
+merged: 12 cells, 120 samples (observation.json)
+```
+
+- 抜けを許す読み込みは、厳格な読み込みとは別の入口です。`validate`・
+  `compare`・`stability`・`series` は部分的な記録を
+  `sample_sequence_gap` で拒み続けます。読むのは `plan --missing` と
+  `merge` だけです。繋げたファイルに穴が残っていれば抜けは残ったまま
+  です。完全に埋めるか、届いた分の記録として残すかです。
 
 ## 同梱のファイルでの実例
 
@@ -156,9 +300,11 @@ python3 -m sieve_probe validate imported.json
 format_ok: observation (12 cells, 36 samples)
 ```
 
-## import がしないこと
+## これらのコマンドがしないこと
 
 収集をしません（ネットワークも鍵もなし）。再試行も待機も並列実行もしませ
 ん。回答の取り除きや書き換えもしません（正規化の契約は変わりません）。変
 化点も探しません。収集用のコードも運びません。接続先への呼び出しは、利用
-者自身のスクリプトの中にあります。
+者自身のスクリプトの中にあります。`merge` は分布を比べず、回答を埋めま
+せん。入力が運ぶ標本を繋げて、共有されたものと欠けているものを報告する
+だけです。

@@ -1,12 +1,14 @@
 # Collecting answers with plan and import
 
 Sieve Probe never collects anything itself: no network, no keys, no
-dependencies. What version 0.3.0 adds is the paperwork around your own
+dependencies. The collection commands are the paperwork around your own
 collection. `plan` turns a battery into one request line per sample, your
 collection script sends each prompt and writes one response line per
 answer, and `import` checks the responses and writes the observation file
-that `compare`, `stability` and `series` read. The whole bridge is two
-JSON Lines files:
+that `compare`, `stability` and `series` read. When a collection came
+back short, `plan --missing` reads the partial recording and prints the
+requests that are absent, and `merge` joins the pieces into one complete
+observation file. The whole bridge is two JSON Lines files:
 
 ```text
 plan  →  requests.jsonl  →  your collection  →  responses.jsonl  →  import
@@ -21,7 +23,8 @@ file formats and the checks between them.
 ## The request lines
 
 ```
-sieve-probe plan BATTERY --samples N [--order cell|round] [-o FILE]
+sieve-probe plan BATTERY --samples N [--missing PARTIAL]
+  [--order cell|round] [-o FILE]
 ```
 
 - `BATTERY` is the bundled name `public-1` or a battery file (the same
@@ -41,6 +44,10 @@ sieve-probe plan BATTERY --samples N [--order cell|round] [-o FILE]
 - Without `-o` the lines go to the standard output; with `-o FILE` they
   go to a new file. An existing file is never overwritten
   (`output_exists`, exit code 2).
+- `--missing PARTIAL` reads a partial recording (an observation file
+  that may carry sample sequence gaps) and prints only the request lines
+  the recording lacks; the usage words and the flow are in
+  [Filling the gap](#filling-the-gap) below.
 
 <!-- probe-example: plan public-1 --samples 1 -->
 
@@ -139,7 +146,150 @@ imported: 12 cells, 120 samples (observation.json)
   collected. A file written with `--allow-partial` carries sample
   sequence gaps by design, and the engine refuses it when it is loaded —
   a partial recording is a record of what arrived, not a recording to
-  compare. Finish the collection and import the complete set.
+  compare. The next section continues such a file without collecting
+  anything twice.
+
+## Filling the gap
+
+A recording written with `--allow-partial` carries the samples that
+arrived and nothing for the ones that did not. Two commands continue it:
+`plan --missing` prints the request lines the recording lacks, and
+`merge` joins the pieces into one observation file once the missing
+answers are in. Nothing is collected twice, and no existing command
+changes:
+
+```text
+plan → collection → import --allow-partial → PARTIAL (samples missing)
+plan --missing PARTIAL → the absent requests → collection →
+                          import --allow-partial → ONE
+merge PARTIAL ONE -o merged.json → complete observation → compare
+```
+
+`plan --missing` reads the partial recording with the gap-allowing
+reader and refuses a cell the battery does not know with `unknown_cell`,
+or a sample number at or above N with `sample_out_of_range` — both are
+usage errors with exit code 2 and nothing printed. A broken partial
+file is refused with its format word, like every file the commands read.
+
+The shipped files carry the whole flow. `examples/responses_gap.jsonl`
+is a collection of the public battery that came back one answer short,
+and `examples/responses_one.jsonl` is the answer that was missing:
+
+```sh
+python3 -m sieve_probe import examples/responses_gap.jsonl \
+  --battery public-1 --label O --collected-on 2026-12-01 \
+  -o partial.json --allow-partial
+```
+
+```text
+missing_response p07 4
+imported: 12 cells, 119 samples (partial.json)
+```
+
+```sh
+python3 -m sieve_probe plan public-1 --samples 10 --missing partial.json
+```
+
+```text
+{"cell":"p07","prompt":"Name a day of the week. Answer with one word only.","sample":4}
+```
+
+The repository ships the partial recording itself —
+`examples/partial.json` is the file the first command writes — so the
+missing request can be replayed without building anything:
+
+<!-- probe-example: plan public-1 --samples 10 --missing examples/partial.json -->
+
+```text
+{"cell":"p07","prompt":"Name a day of the week. Answer with one word only.","sample":4}
+```
+
+```sh
+python3 -m sieve_probe import examples/responses_one.jsonl \
+  --battery public-1 --label O --collected-on 2026-12-01 \
+  -o one.json --allow-partial
+```
+
+The import of the single answer prints the slots it expects and lacks,
+then writes the one-sample recording:
+
+```text
+imported: 1 cells, 1 samples (one.json)
+```
+
+```sh
+python3 -m sieve_probe merge partial.json one.json --label O \
+  --collected-on 2026-12-01 -o restored.json
+```
+
+```text
+merged: 12 cells, 120 samples (restored.json)
+```
+
+The two pieces complement each other, the label and the date match the
+ones the shipped recordings carry, and the merged file comes out
+byte-identical to `examples/O.json` — so `compare` prints exactly the
+values of the README:
+
+```sh
+python3 -m sieve_probe compare restored.json \
+  --reference A=examples/A.json --reference B=examples/B.json \
+  --declare A
+```
+
+```text
+common cells: 12
+s_obs: 0.079681
+reference A: distance 0.033327 s_ref 0.034852 rank 1
+reference B: distance 0.113008 s_ref 0.236453 rank 2
+margin: B +0.079681 confusable
+status: within_noise_allowance
+nearest: nearest_is_declared
+```
+
+### The merge command
+
+```
+sieve-probe merge INPUT INPUT [INPUT ...] --label LABEL
+  --collected-on YYYY-MM-DD -o OUT [--allow-partial]
+```
+
+- `INPUT` are observation files, two or more. They are read with the
+  gap-allowing reader: each may carry sample sequence gaps, and a
+  duplicate sample inside one file stays a format error. The `meta` of
+  the inputs is ignored — the merged file carries the `--label` and the
+  `--collected-on` given on the command line (a real calendar day,
+  `invalid_threshold` otherwise).
+- The merged file is an observation file (`probe_obs_version: 1`) with
+  the samples sorted by (cell, sample) and the answers exactly as the
+  inputs carry them. Nothing is trimmed or rewritten. It is written only
+  as a new file (`output_exists`), and its bytes do not depend on the
+  order of the inputs.
+- The findings print to the standard output, in this fixed order, and
+  carry only cell ids and sample numbers — never an answer:
+
+| Word | Printed as | Meaning |
+|---|---|---|
+| `overlapping_sample` | `overlapping_sample p05 0` | the same (cell, sample) arrived in two or more inputs — even when the answers are equal |
+| `missing_response` | `missing_response p07 4` | after the merge, the sample sequence of a cell still holds a hole |
+
+- Exit codes: with any finding the exit code is 1 and nothing is
+  written. With `--allow-partial`, `missing_response` alone is forgiven:
+  the file is written with the samples that are there, the missing ones
+  are printed, and the exit code is 0 — `overlapping_sample` still
+  refuses the writing. Usage errors exit 2. A format problem in an
+  input exits 2 with its format word.
+- On success the standard output carries one line and nothing else:
+
+```text
+merged: 12 cells, 120 samples (observation.json)
+```
+
+- The gap-allowing reader is a separate entry from the strict one:
+  `validate`, `compare`, `stability` and `series` keep refusing a
+  partial recording with `sample_sequence_gap`. Only `plan --missing`
+  and `merge` read one, and a merged file with a hole still carries
+  gaps — fill it completely, or keep it as the record of what arrived.
 
 ## A worked example with the shipped files
 
@@ -164,10 +314,12 @@ python3 -m sieve_probe validate imported.json
 format_ok: observation (12 cells, 36 samples)
 ```
 
-## What the import does not do
+## What these commands do not do
 
-It collects nothing (no network, no keys), it does not retry or wait, it
-does not run requests in parallel, it does not trim or rewrite answers
-(the normalization contract is unchanged), it does not look for change
-points, and it carries no collection code — the calls to your endpoint
-stay in your own scripts.
+They collect nothing (no network, no keys), they do not retry or wait,
+they do not run requests in parallel, they do not trim or rewrite
+answers (the normalization contract is unchanged), they do not look for
+change points, and they carry no collection code — the calls to your
+endpoint stay in your own scripts. `merge` compares no distributions and
+fills no answer in: it joins the samples the inputs carry and reports
+what is shared or missing.
