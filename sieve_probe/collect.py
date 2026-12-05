@@ -1,12 +1,15 @@
-"""The collection bridge: the plan requests and the response import.
+"""The collection bridge: the plan requests, the response import and the
+merge of the pieces.
 
 `plan` turns a battery into one request line per sample (JSON Lines);
-`import` turns the collected responses back into an observation file. The
-two line formats are the whole contract: a request carries `cell`,
-`prompt` and `sample`; a response carries `cell`, `sample` and `answer`,
-plus the optional `prompt` echo that lets the import detect a collection
-that used another battery. No collection happens here: the answers arrive
-through the user's own means, and no command ever prints one.
+`import` turns the collected responses back into an observation file;
+`plan --missing` prints the requests a partial recording lacks and
+`merge` joins the pieces into one file. The line formats are the whole
+contract: a request carries `cell`, `prompt` and `sample`; a response
+carries `cell`, `sample` and `answer`, plus the optional `prompt` echo
+that lets the import detect a collection that used another battery. No
+collection happens here: the answers arrive through the user's own
+means, and no command ever prints one.
 """
 
 import json
@@ -25,6 +28,13 @@ BAD_LINE = "bad_line"
 
 IMPORT_FINDING_WORDS = (BAD_LINE, UNKNOWN_CELL, DUPLICATE_RESPONSE,
                         PROMPT_MISMATCH, EMPTY_ANSWER, MISSING_RESPONSE)
+
+# the closed merge finding words, in the fixed output order: the slots
+# that two inputs share come first, and the holes of the merged
+# sequences come last
+OVERLAPPING_SAMPLE = "overlapping_sample"
+
+MERGE_FINDING_WORDS = (OVERLAPPING_SAMPLE, MISSING_RESPONSE)
 
 RESPONSE_REQUIRED_KEYS = frozenset(["cell", "sample", "answer"])
 RESPONSE_ALLOWED_KEYS = frozenset(["cell", "sample", "answer", "prompt"])
@@ -55,6 +65,28 @@ def plan_lines(cells, samples, order):
         for cell_id, prompt in cells:
             for index in range(samples):
                 yield request_line(cell_id, prompt, index)
+
+
+def missing_plan_lines(cells, samples, present, order):
+    """The request lines of the samples a partial recording lacks.
+
+    `cells` is the battery in ascending id order, `present` is the set
+    of the (cell, sample) pairs the recording already carries, and the
+    arrangement follows the same two orders as `plan_lines`: the cell
+    order asks every missing sample of one cell before the next cell,
+    the round order asks the missing sample `index` of every cell
+    before the missing sample `index + 1`.
+    """
+    if order == "round":
+        for index in range(samples):
+            for cell_id, prompt in cells:
+                if (cell_id, index) not in present:
+                    yield request_line(cell_id, prompt, index)
+    else:
+        for cell_id, prompt in cells:
+            for index in range(samples):
+                if (cell_id, index) not in present:
+                    yield request_line(cell_id, prompt, index)
 
 
 def split_json_lines(raw):

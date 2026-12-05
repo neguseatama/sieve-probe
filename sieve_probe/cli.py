@@ -1,10 +1,11 @@
 """The command line of sieve-probe: battery, validate, plan, import,
-compare, stability and series.
+merge, compare, stability and series.
 
 Exit codes: 0 = the observation sits within the allowance with the declared
-reference nearest (compare and series: every row; import: the file was
-written); 1 = any other observation result, or an import whose findings
-deny the writing; 2 = a usage error, a format error, or too few samples.
+reference nearest (compare and series: every row; import and merge: the
+file was written); 1 = any other observation result, or an import or a
+merge whose findings deny the writing; 2 = a usage error, a format error,
+or too few samples.
 The output carries counts, distances, hashes and closed words only; no
 answer string is ever printed. Everything is written as UTF-8 bytes, so
 the output does not depend on the locale.
@@ -19,15 +20,17 @@ from pathlib import Path
 
 from . import __version__
 from .checks import against_findings, lint_battery
-from .collect import (MISSING_RESPONSE, DUPLICATE_RESPONSE, UNKNOWN_CELL,
-                      PROMPT_MISMATCH, EMPTY_ANSWER, BAD_LINE, is_importable,
+from .collect import (BAD_LINE, DUPLICATE_RESPONSE, EMPTY_ANSWER,
+                      MISSING_RESPONSE, OVERLAPPING_SAMPLE, PROMPT_MISMATCH,
+                      UNKNOWN_CELL, is_importable, missing_plan_lines,
                       observation_document, parse_response, plan_lines,
                       split_json_lines)
 from .engine import (MEASURED, NEAREST_DECLARED, TOO_FEW, WITHIN, cell_noise,
                      compare, margin_of, parity_noise)
 from .fixedmath import format6
 from .inputs import (FormatError, build_battery, build_observation,
-                     load_observation, parse_json, read_bytes, validate_file)
+                     load_observation, load_observation_entries, parse_json,
+                     read_bytes, validate_file)
 from .publicdata import BATTERY_NAME, bundled_battery_bytes
 
 MIN_SAMPLES = 20
@@ -45,6 +48,7 @@ INVALID_THRESHOLD = "invalid_threshold"
 LINT_NEEDS_BATTERY = "lint_needs_battery"
 AGAINST_NEEDS_OBSERVATION = "against_needs_observation"
 OUTPUT_EXISTS = "output_exists"
+SAMPLE_OUT_OF_RANGE = "sample_out_of_range"
 
 
 class UsageError(Exception):
@@ -149,7 +153,19 @@ def command_plan(args):
         raise UsageError(OUTPUT_EXISTS)
     cells, _entry = load_battery(args.battery)
     ordered = sorted(cells, key=lambda entry: entry[0])
-    lines = plan_lines(ordered, args.samples, args.order)
+    if args.missing is None:
+        lines = plan_lines(ordered, args.samples, args.order)
+    else:
+        present = set()
+        for cell, index, _answer in load_observation_entries(args.missing):
+            present.add((cell, index))
+        for cell in sorted(set(cell for cell, _index in present)):
+            if cell not in set(cell_id for cell_id, _prompt in ordered):
+                raise UsageError(UNKNOWN_CELL)
+        if any(index >= args.samples for _cell, index in present):
+            raise UsageError(SAMPLE_OUT_OF_RANGE)
+        lines = missing_plan_lines(ordered, args.samples, present,
+                                   args.order)
     if args.output is None:
         for line in lines:
             emit(line)
@@ -252,6 +268,51 @@ def command_import(args):
     with open_new_output(args.output) as handle:
         handle.write(text.encode("utf-8"))
     emit("imported: %d cells, %d samples (%s)\n"
+         % (len(set(cell for cell, _sample in present)), len(present),
+            args.output))
+    return 0
+
+
+def command_merge(args):
+    # the usage checks come first: the count, the date, the output target
+    if len(args.inputs) < 2:
+        raise UsageError(INVALID_THRESHOLD)
+    if not is_collected_on(args.collected_on):
+        raise UsageError(INVALID_THRESHOLD)
+    if Path(args.output).exists():
+        raise UsageError(OUTPUT_EXISTS)
+    present = {}
+    shared = set()
+    for path in args.inputs:
+        for cell, index, answer in load_observation_entries(path):
+            slot = (cell, index)
+            if slot in present or slot in shared:
+                shared.add(slot)
+            else:
+                present[slot] = answer
+    overlapping = ["%s %s %d\n" % (OVERLAPPING_SAMPLE, cell, index)
+                   for cell, index in sorted(shared)]
+    holes = []
+    by_cell = {}
+    for cell, index in present:
+        by_cell.setdefault(cell, []).append(index)
+    for cell in sorted(by_cell):
+        have = set(by_cell[cell])
+        for index in range(max(have) + 1):
+            if index not in have:
+                holes.append((cell, index))
+    missing = ["%s %s %d\n" % (MISSING_RESPONSE, cell, index)
+               for cell, index in holes]
+    blocked = bool(shared) or (bool(holes) and not args.allow_partial)
+    if blocked or holes:
+        emit("".join(overlapping + missing))
+    if blocked:
+        return 1
+    document = observation_document(present, args.label, args.collected_on)
+    text = json.dumps(document, ensure_ascii=True, indent=2) + "\n"
+    with open_new_output(args.output) as handle:
+        handle.write(text.encode("utf-8"))
+    emit("merged: %d cells, %d samples (%s)\n"
          % (len(set(cell for cell, _sample in present)), len(present),
             args.output))
     return 0
@@ -726,6 +787,10 @@ def build_parser():
     plan.add_argument("--order", choices=["cell", "round"], default="cell",
                       help="cell: cell by cell (the default); round: "
                            "sample 0 of every cell first")
+    plan.add_argument("--missing", default=None, metavar="PARTIAL",
+                      help="print only the request lines a partial "
+                           "recording lacks (an observation file that "
+                           "may carry gaps)")
     plan.add_argument("-o", "--output", default=None, metavar="FILE",
                       help="write the lines to a new file instead of the "
                            "standard output")
@@ -754,6 +819,25 @@ def build_parser():
                                dest="allow_partial",
                                help="write the file when responses are only "
                                     "missing, never when any is wrong")
+    merge_parser = commands.add_parser(
+        "merge",
+        help="join the pieces of a collection into one observation file")
+    merge_parser.add_argument("inputs", nargs="+", metavar="INPUT",
+                              help="the observation files to join, two or "
+                                   "more (each may carry gaps)")
+    merge_parser.add_argument("--label", required=True, metavar="LABEL",
+                              help="the label the merged file carries")
+    merge_parser.add_argument("--collected-on", required=True,
+                              dest="collected_on", metavar="YYYY-MM-DD",
+                              help="the collection date, as YYYY-MM-DD")
+    merge_parser.add_argument("-o", "--output", required=True,
+                              metavar="FILE",
+                              help="the observation file to write (a new "
+                                   "file; nothing is overwritten)")
+    merge_parser.add_argument("--allow-partial", action="store_true",
+                              dest="allow_partial",
+                              help="write the file when samples are only "
+                                   "missing, never when two inputs share one")
     return parser
 
 
@@ -769,6 +853,8 @@ def main(argv=None):
             return command_plan(args)
         if args.command == "import":
             return command_import(args)
+        if args.command == "merge":
+            return command_merge(args)
         if args.command == "stability":
             return command_stability(args)
         if args.command == "series":
