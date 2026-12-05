@@ -57,13 +57,15 @@ USAGE_WORDS = {
     cli.MISSING_REFERENCE, cli.DUPLICATE_REFERENCE_NAME,
     cli.INVALID_REFERENCE_SPEC, cli.DECLARED_NOT_IN_REFERENCES,
     cli.INVALID_THRESHOLD, cli.LINT_NEEDS_BATTERY,
-    cli.AGAINST_NEEDS_OBSERVATION, cli.OUTPUT_EXISTS,
+    cli.AGAINST_NEEDS_OBSERVATION, cli.SAMPLE_OUT_OF_RANGE,
+    cli.OUTPUT_EXISTS,
 }
 FINDING_WORDS = {
     checks.DUPLICATE_PROMPT, checks.SIMILAR_PROMPT,
     checks.CELL_NOT_IN_BATTERY, checks.BATTERY_CELL_NOT_OBSERVED,
 }
 IMPORT_FINDING_WORDS = set(collect.IMPORT_FINDING_WORDS)
+MERGE_FINDING_WORDS = set(collect.MERGE_FINDING_WORDS)
 
 
 class Version020(unittest.TestCase):
@@ -73,7 +75,7 @@ class Version020(unittest.TestCase):
     PYPROJECT = (REPO / "pyproject.toml").read_text(encoding="utf-8")
 
     def test_the_module_version(self):
-        self.assertEqual(sieve_probe.__version__, "0.3.0")
+        self.assertEqual(sieve_probe.__version__, "0.4.0")
 
     def test_pyproject_version(self):
         m = re.search(r'(?m)^version = "([^"]+)"', self.PYPROJECT)
@@ -83,12 +85,12 @@ class Version020(unittest.TestCase):
         changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
         m = re.search(r"(?m)^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$",
                       changelog)
-        self.assertEqual(m.groups(), ("0.3.0", "2026-12-05"))
+        self.assertEqual(m.groups(), ("0.4.0", "2026-12-05"))
 
     def test_the_readme_titles(self):
         for name in ("README.md", "README.ja.md"):
             text = (REPO / name).read_text(encoding="utf-8")
-            title = "# Sieve Probe v0.3.0"
+            title = "# Sieve Probe v0.4.0"
             self.assertIn(title, text, name)
             self.assertEqual(text.count(title), 1, name)
 
@@ -178,12 +180,13 @@ class DocsAndExamples(unittest.TestCase):
 
     def test_the_readmes_carry_the_commands_and_words(self):
         vocabulary = (STATUS_WORDS | FINDING_WORDS | USAGE_WORDS
-                      | IMPORT_FINDING_WORDS)
+                      | IMPORT_FINDING_WORDS | MERGE_FINDING_WORDS)
         for name in ("README.md", "README.ja.md"):
             text = (REPO / name).read_text(encoding="utf-8")
             for token in ("stability", "series", "margin", "--top",
                           "--lint", "--against", "plan", "import",
-                          "--allow-partial", "--collected-on"):
+                          "merge", "--missing", "--allow-partial",
+                          "--collected-on"):
                 self.assertIn(token, text, "%s: %s" % (name, token))
             for word in vocabulary:
                 self.assertIn("`%s`" % word, text, "%s: %s" % (name, word))
@@ -216,7 +219,8 @@ class DocsAndExamples(unittest.TestCase):
 
     def test_the_closed_word_lists_match_the_implementation(self):
         vocabulary = (STATUS_WORDS | REASON_WORDS | USAGE_WORDS
-                      | FINDING_WORDS | IMPORT_FINDING_WORDS)
+                      | FINDING_WORDS | IMPORT_FINDING_WORDS
+                      | MERGE_FINDING_WORDS)
         for name in ("README.md", "README.ja.md"):
             text = (REPO / name).read_text(encoding="utf-8")
             found = VOCAB_SECTION.search(text)
