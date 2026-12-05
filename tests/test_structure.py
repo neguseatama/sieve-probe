@@ -324,9 +324,9 @@ class SourceTree(unittest.TestCase):
 
     def test_the_package_exists_with_the_expected_files(self):
         names = {path.name for path in self._package_files()}
-        for expected in ("__init__.py", "__main__.py", "cli.py", "engine.py",
-                         "fixedmath.py", "inputs.py", "normalize.py",
-                         "publicdata.py", "public-1.json"):
+        for expected in ("__init__.py", "__main__.py", "cli.py", "collect.py",
+                         "engine.py", "fixedmath.py", "inputs.py",
+                         "normalize.py", "publicdata.py", "public-1.json"):
             self.assertIn(expected, names)
 
     def test_imports_are_the_pinned_standard_library_modules(self):

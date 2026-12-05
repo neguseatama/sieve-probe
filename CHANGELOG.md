@@ -1,3 +1,11 @@
+## [0.3.0] - 2026-12-05
+
+### Added
+
+- The new `plan` command prints one request line per sample of a battery (`cell`, `prompt`, `sample`, as JSON Lines, in the `--order cell` or `--order round` arrangement), so a collection script can be fed the exact prompts and counts; the lines go to the standard output or, with `-o`, to a new file that is never an overwrite (`output_exists`).
+- The new `import` command turns collected response lines back into an observation file, checking the (cell, sample) set and, when the collector echoes the prompt, the battery text; the six finding words `bad_line`, `unknown_cell`, `duplicate_response`, `prompt_mismatch`, `empty_answer`, `missing_response` are printed with cell ids, sample numbers and line numbers only, and with any finding nothing is written — `--allow-partial` forgives `missing_response` alone.
+- `docs/collecting.md` (English and Japanese) documents the two line formats, the two orders, the finding words and the exit codes; `examples/responses.jsonl` joins the shipped examples, and the README leads with the flow `plan`, collection, `import`, `compare`.
+
 ## [0.2.0] - 2026-12-03
 
 ### Added
