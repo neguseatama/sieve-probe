@@ -1,3 +1,11 @@
+## [0.4.0] - 2026-12-05
+
+### Added
+
+- `plan --missing PARTIAL` prints only the request lines a partial recording lacks: the expected set (every cell of the battery, samples 0 to N−1) minus the (cell, sample) pairs the recording carries, arranged in the `--order cell` or `--order round` order. `PARTIAL` is read with a separate gap-allowing reader, so a recording written with `import --allow-partial` continues its collection without starting over; a cell the battery does not know is refused with `unknown_cell`, a sample number at or above N with the new usage word `sample_out_of_range` (both exit code 2), and nothing to ask prints no lines and exits 0. Without `--missing`, the output of `plan` is unchanged.
+- The new `merge` command joins two or more observation files into one (`probe_obs_version: 1`, the samples sorted by (cell, sample), the answers exactly as the inputs carry them, the `meta` from `--label` and `--collected-on`, and bytes that do not depend on the input order). Its two finding words keep the writing away unless the input is wrong: `overlapping_sample` when the same (cell, sample) arrived in two or more inputs (even when the answers are equal), and `missing_response` when a merged sequence still holds a hole — with `--allow-partial`, `missing_response` alone is forgiven, like in `import`. The inputs are read with the gap-allowing reader; every strict command keeps refusing a partial recording with `sample_sequence_gap`.
+- `docs/collecting.md` (English and Japanese) gains the Filling the gap section with the whole flow running on shipped files (`examples/responses_gap.jsonl`, `examples/responses_one.jsonl`, and the partial recording `examples/partial.json` whose merge output is byte-identical to `examples/O.json`), and both READMEs lead with the same flow: a short collection is completed from where it stopped, not recollected.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added
