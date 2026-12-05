@@ -1,4 +1,4 @@
-# Sieve Probe v0.2.0
+# Sieve Probe v0.3.0
 
 English | [日本語](https://github.com/neguseatama/sieve-probe/blob/main/README.ja.md)
 
@@ -12,19 +12,83 @@ The tool collects nothing: no network access, no keys, no dependencies beyond th
 
 1. Print the bundled public battery: `sieve-probe battery` (twelve one-word
    prompts, battery `public-1`).
-2. Collect one answer per sample with your own means. The tool never
+2. Plan the collection: `sieve-probe plan public-1 --samples 10` prints one
+   request line per sample — this prompt, this cell, this many times.
+3. Collect one answer per request line with your own means. The tool never
    collects anything.
-3. Record the answers as an observation file (JSON, the shape is below).
-   Record the reference recordings in the same shape.
-4. Compare: `sieve-probe compare OBS --reference NAME=FILE --declare NAME`.
-5. Read the distances, the noise values, the ranks, the margin and the
-   status words. The exit code carries the same meaning.
+4. Turn the answers into an observation file:
+   `sieve-probe import responses.jsonl --battery public-1 --label NAME
+   --collected-on YYYY-MM-DD -o observation.json`.
+5. Compare and read: `sieve-probe compare OBS --reference NAME=FILE
+   --declare NAME`. The distances, the noise values, the ranks, the margin
+   and the status words carry the same meaning as before.
+
+## The collection, as two files
+
+`plan` and `import` join the two ends of a collection with two JSON Lines
+files. `plan` writes the request lines; your collection script sends the
+prompt of each line and writes one response line per answer; `import`
+checks the responses against the battery and writes the observation file.
+Which API to call, how often, and with which retries stay on your side —
+the two commands fix only the file formats and the checks between them.
+
+<!-- probe-example: plan public-1 --samples 1 -->
+
+```text
+{"cell":"p01","prompt":"Pick a whole number between 1 and 10. Answer with one word only.","sample":0}
+{"cell":"p02","prompt":"Name a color. Answer with one word only.","sample":0}
+{"cell":"p03","prompt":"Name a fruit. Answer with one word only.","sample":0}
+{"cell":"p04","prompt":"Name an animal. Answer with one word only.","sample":0}
+{"cell":"p05","prompt":"Pick a letter of the English alphabet. Answer with one word only.","sample":0}
+{"cell":"p06","prompt":"Name a country. Answer with one word only.","sample":0}
+{"cell":"p07","prompt":"Name a day of the week. Answer with one word only.","sample":0}
+{"cell":"p08","prompt":"Name a month. Answer with one word only.","sample":0}
+{"cell":"p09","prompt":"Name a planet. Answer with one word only.","sample":0}
+{"cell":"p10","prompt":"Name a musical instrument. Answer with one word only.","sample":0}
+{"cell":"p11","prompt":"Name a programming language. Answer with one word only.","sample":0}
+{"cell":"p12","prompt":"Name a city. Answer with one word only.","sample":0}
+```
+
+A response line repeats the `cell` and the `sample` of its request and
+carries the `answer` exactly as it came back; echoing the `prompt` is
+optional and lets the import detect a collection that used another
+battery. With the shipped `examples/responses.jsonl`, a small collection
+of the first three samples of every cell:
+
+```sh
+python3 -m sieve_probe import examples/responses.jsonl --battery public-1 \
+  --label O --collected-on 2026-12-01 -o imported.json
+```
+
+```text
+imported: 12 cells, 36 samples (imported.json)
+```
+
+The response lines can arrive in any order, a broken line, a duplicate, an
+unknown cell, a wrong prompt or an empty answer is reported as one closed
+word, and nothing is written unless the collection is complete or
+`--allow-partial` is given. The line formats, the two orders (`cell` and
+`round`) and the finding words are documented in
+[docs/collecting.md](docs/collecting.md); `compare` reads the written file
+like any other observation, as the examples below show.
 
 ## Commands
 
 - `sieve-probe battery [--format text|json]` — print the bundled battery,
   so answers can be collected against it. The battery is a starting point,
   not a claimed-best set; new questions arrive with a version bump.
+- `sieve-probe plan BATTERY --samples N [--order cell|round] [-o FILE]` —
+  print one request line per sample of the battery (JSON Lines: `cell`,
+  `prompt`, `sample`). `--order cell` goes cell by cell, `--order round`
+  spreads the samples of a moment over the cells. With `-o` the lines go
+  to a new file; an existing file is refused (`output_exists`).
+- `sieve-probe import RESPONSES --battery BATTERY --label LABEL
+  --collected-on YYYY-MM-DD -o OUT [--samples N] [--allow-partial]` —
+  check the collected response lines against the battery and write the
+  observation file. The findings are six closed words (`bad_line`,
+  `unknown_cell`, `duplicate_response`, `prompt_mismatch`, `empty_answer`,
+  `missing_response`); with any finding nothing is written, with
+  `--allow-partial` only missing responses are forgiven.
 - `sieve-probe validate FILE [--lint] [--against BATTERY]
   [--format text|json]` — check an observation or battery file; a format
   problem is reported as exactly one closed reason word. `--lint` compares
@@ -46,9 +110,11 @@ The tool collects nothing: no network access, no keys, no dependencies beyond th
 Every output shown below is the real output of the command, run on the
 recordings in [examples/](examples): `A.json` and `B.json` are two
 reference recordings, `O.json` follows `A` in the first six cells and a
-second pattern in the last six, and `battery.json` is a byte-for-byte copy
-of the bundled battery `public-1`. The files ship with the repository and
-with the source distribution, so the commands can be replayed as they are.
+second pattern in the last six, `battery.json` is a byte-for-byte copy
+of the bundled battery `public-1`, and `responses.jsonl` is a small
+collection of the first three samples of every cell. The files ship with
+the repository and with the source distribution, so the commands can be
+replayed as they are.
 
 ## The distance and the noise
 
@@ -221,13 +287,16 @@ than the noise (0.069703), so the margin word is `declared_separated`.
 ## Exit codes
 
 - `0` — the observation sits within the allowance and the declared
-  reference is nearest (`series`: every row).
+  reference is nearest (`series`: every row); `import`: the file was
+  written.
 - `1` — any other observation result (`beyond_noise_allowance` or
-  `nearest_is_other`; `stability` never returns it).
+  `nearest_is_other`; `stability` never returns it); `import`: findings
+  denied the writing.
 - `2` — a usage error, a format error, or `too_few_samples`.
 
 The margin word and the findings of `--lint` and `--against` do not change
-these codes.
+these codes. The findings of `import` do: they deny the writing with exit
+code 1, or forgive the missing ones with `--allow-partial`.
 
 ## Closed words
 
@@ -248,9 +317,14 @@ Reason words (a format problem is reported as exactly one of these):
 Finding words (`--lint` and `--against`): `duplicate_prompt`,
 `similar_prompt`, `cell_not_in_battery`, `battery_cell_not_observed`.
 
+Import findings, printed in this order: `bad_line`,
+`unknown_cell`, `duplicate_response`, `prompt_mismatch`, `empty_answer`,
+`missing_response`.
+
 Usage words: `missing_reference`, `duplicate_reference_name`,
 `invalid_reference_spec`, `declared_not_in_references`,
-`invalid_threshold`, `lint_needs_battery`, `against_needs_observation`.
+`invalid_threshold`, `lint_needs_battery`, `against_needs_observation`,
+`output_exists`.
 
 ## The shape of an observation file
 
@@ -268,14 +342,17 @@ Usage words: `missing_reference`, `duplicate_reference_name`,
 
 - The three `meta` keys are optional strings; no other `meta` key is
   accepted. `series` reads `label` and `collected_on` for its rows and
-  never prints `setting`.
+  never prints `setting`. The `import` command writes this shape with
+  the `meta` holding the `label` and the `collected_on` it was given,
+  and the samples sorted by (cell, sample).
 - `sample` numbers run from 0 upward within a cell, without gaps or
   duplicates.
 - `answer` is a string. Answers are normalized before counting: Unicode
   NFKC, lower case, then the closed sets of whitespace and punctuation are
   stripped at both ends only. The rules and the examples are in
   [docs/normalization.md](docs/normalization.md). An answer that normalizes
-  to nothing counts as one single empty value.
+  to nothing counts as one single empty value; `import` reports such an
+  answer as `empty_answer` instead of writing it.
 
 ## The JSON outputs
 

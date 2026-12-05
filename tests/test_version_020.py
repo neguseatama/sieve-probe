@@ -1,14 +1,15 @@
-"""Sieve Probe 0.2.0 acceptance tests: the version, the workflows, the
-docs and the README output examples (PB-T27 and PB-T28).
+"""Sieve Probe acceptance tests: the version, the workflows, the docs and
+the README output examples (PB-T27 and PB-T28).
 
-What is fixed here:
-  - The version is 0.2.0 in the module, pyproject.toml, the CHANGELOG and
-    both README titles; tests/test_structure.py reads it from
-    pyproject.toml instead of repeating it.
+What is fixed here (the version pins move with the release; 0.3.0 at the
+moment):
+  - The version is the current one in the module, pyproject.toml, the
+    CHANGELOG and both README titles; tests/test_structure.py reads it
+    from pyproject.toml instead of repeating it.
   - test.yml reads the version from pyproject.toml; release.yml retries
     the draft-asset check up to six times, five seconds apart.
   - Every version statement in docs/ agrees with pyproject.toml.
-  - The README and the docs show the new commands and words, and every
+  - The README and the docs show the commands and words, and every
     marked output example equals the real output of its command.
   - The closed-word lists in both READMEs match the implementation.
 """
@@ -24,7 +25,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 import sieve_probe  # noqa: E402
-from sieve_probe import checks, cli, engine, inputs  # noqa: E402
+from sieve_probe import checks, cli, collect, engine, inputs  # noqa: E402
 
 WORKFLOWS = REPO / ".github" / "workflows"
 NO_WORKFLOWS = "workflow files are not part of the sdist"
@@ -56,22 +57,23 @@ USAGE_WORDS = {
     cli.MISSING_REFERENCE, cli.DUPLICATE_REFERENCE_NAME,
     cli.INVALID_REFERENCE_SPEC, cli.DECLARED_NOT_IN_REFERENCES,
     cli.INVALID_THRESHOLD, cli.LINT_NEEDS_BATTERY,
-    cli.AGAINST_NEEDS_OBSERVATION,
+    cli.AGAINST_NEEDS_OBSERVATION, cli.OUTPUT_EXISTS,
 }
 FINDING_WORDS = {
     checks.DUPLICATE_PROMPT, checks.SIMILAR_PROMPT,
     checks.CELL_NOT_IN_BATTERY, checks.BATTERY_CELL_NOT_OBSERVED,
 }
+IMPORT_FINDING_WORDS = set(collect.IMPORT_FINDING_WORDS)
 
 
 class Version020(unittest.TestCase):
     """PB-T27: the version pins across the module, the metadata, the
-    CHANGELOG, the READMEs and the tests."""
+    CHANGELOG, the READMEs and the tests; they move with the release."""
 
     PYPROJECT = (REPO / "pyproject.toml").read_text(encoding="utf-8")
 
     def test_the_module_version(self):
-        self.assertEqual(sieve_probe.__version__, "0.2.0")
+        self.assertEqual(sieve_probe.__version__, "0.3.0")
 
     def test_pyproject_version(self):
         m = re.search(r'(?m)^version = "([^"]+)"', self.PYPROJECT)
@@ -81,12 +83,12 @@ class Version020(unittest.TestCase):
         changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
         m = re.search(r"(?m)^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$",
                       changelog)
-        self.assertEqual(m.groups(), ("0.2.0", "2026-12-03"))
+        self.assertEqual(m.groups(), ("0.3.0", "2026-12-05"))
 
     def test_the_readme_titles(self):
         for name in ("README.md", "README.ja.md"):
             text = (REPO / name).read_text(encoding="utf-8")
-            title = "# Sieve Probe v0.2.0"
+            title = "# Sieve Probe v0.3.0"
             self.assertIn(title, text, name)
             self.assertEqual(text.count(title), 1, name)
 
@@ -96,6 +98,7 @@ class Version020(unittest.TestCase):
         self.assertIn("pyproject.toml", source)
         self.assertNotIn('VERSION = "0.1.0"', source)
         self.assertNotIn('VERSION = "0.2.0"', source)
+        self.assertNotIn('VERSION = "0.3.0"', source)
 
     def test_the_manifest_ships_the_examples(self):
         manifest = (REPO / "MANIFEST.in").read_text(encoding="utf-8")
@@ -168,15 +171,19 @@ class DocsAndExamples(unittest.TestCase):
 
     def _readmes_and_docs(self):
         return [(REPO / "README.md"), (REPO / "README.ja.md"),
+                (REPO / "docs" / "collecting.md"),
+                (REPO / "docs" / "collecting.ja.md"),
                 (REPO / "docs" / "reading.md"),
                 (REPO / "docs" / "reading.ja.md")]
 
-    def test_the_readmes_carry_the_new_commands_and_words(self):
-        vocabulary = STATUS_WORDS | FINDING_WORDS | USAGE_WORDS
+    def test_the_readmes_carry_the_commands_and_words(self):
+        vocabulary = (STATUS_WORDS | FINDING_WORDS | USAGE_WORDS
+                      | IMPORT_FINDING_WORDS)
         for name in ("README.md", "README.ja.md"):
             text = (REPO / name).read_text(encoding="utf-8")
             for token in ("stability", "series", "margin", "--top",
-                          "--lint", "--against"):
+                          "--lint", "--against", "plan", "import",
+                          "--allow-partial", "--collected-on"):
                 self.assertIn(token, text, "%s: %s" % (name, token))
             for word in vocabulary:
                 self.assertIn("`%s`" % word, text, "%s: %s" % (name, word))
@@ -208,7 +215,8 @@ class DocsAndExamples(unittest.TestCase):
         self.assertGreaterEqual(checked, 8)
 
     def test_the_closed_word_lists_match_the_implementation(self):
-        vocabulary = STATUS_WORDS | REASON_WORDS | USAGE_WORDS | FINDING_WORDS
+        vocabulary = (STATUS_WORDS | REASON_WORDS | USAGE_WORDS
+                      | FINDING_WORDS | IMPORT_FINDING_WORDS)
         for name in ("README.md", "README.ja.md"):
             text = (REPO / name).read_text(encoding="utf-8")
             found = VOCAB_SECTION.search(text)

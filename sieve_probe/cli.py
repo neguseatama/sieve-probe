@@ -1,9 +1,10 @@
-"""The command line of sieve-probe: battery, validate, compare, stability
-and series.
+"""The command line of sieve-probe: battery, validate, plan, import,
+compare, stability and series.
 
 Exit codes: 0 = the observation sits within the allowance with the declared
-reference nearest (compare and series: every row); 1 = any other
-observation result; 2 = a usage error, a format error, or too few samples.
+reference nearest (compare and series: every row; import: the file was
+written); 1 = any other observation result, or an import whose findings
+deny the writing; 2 = a usage error, a format error, or too few samples.
 The output carries counts, distances, hashes and closed words only; no
 answer string is ever printed. Everything is written as UTF-8 bytes, so
 the output does not depend on the locale.
@@ -18,6 +19,10 @@ from pathlib import Path
 
 from . import __version__
 from .checks import against_findings, lint_battery
+from .collect import (MISSING_RESPONSE, DUPLICATE_RESPONSE, UNKNOWN_CELL,
+                      PROMPT_MISMATCH, EMPTY_ANSWER, BAD_LINE, is_importable,
+                      observation_document, parse_response, plan_lines,
+                      split_json_lines)
 from .engine import (MEASURED, NEAREST_DECLARED, TOO_FEW, WITHIN, cell_noise,
                      compare, margin_of, parity_noise)
 from .fixedmath import format6
@@ -39,6 +44,7 @@ DECLARED_NOT_IN_REFERENCES = "declared_not_in_references"
 INVALID_THRESHOLD = "invalid_threshold"
 LINT_NEEDS_BATTERY = "lint_needs_battery"
 AGAINST_NEEDS_OBSERVATION = "against_needs_observation"
+OUTPUT_EXISTS = "output_exists"
 
 
 class UsageError(Exception):
@@ -102,6 +108,153 @@ def format_signed(value):
     if value < 0:
         return "-" + format6(-value)
     return format6(value)
+
+
+def is_collected_on(text):
+    """True when the text is a real calendar date, written YYYY-MM-DD
+    with ASCII digits."""
+    if (len(text) != 10 or text[4] != "-" or text[7] != "-"
+            or not text[:4].isdigit() or not text[5:7].isdigit()
+            or not text[8:].isdigit()):
+        return False
+    if any(character not in "0123456789"
+           for character in text[:4] + text[5:7] + text[8:]):
+        return False
+    year, month, day = int(text[:4]), int(text[5:7]), int(text[8:])
+    if not 1 <= month <= 12:
+        return False
+    lengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    limit = lengths[month - 1]
+    if month == 2 and year % 4 == 0 and (year % 100 != 0 or year % 400 == 0):
+        limit = 29
+    return 1 <= day <= limit
+
+
+def open_new_output(path):
+    """A new binary handle for the output file; an existing file is never
+    overwritten."""
+    try:
+        return open(path, "xb")
+    except FileExistsError:
+        raise UsageError(OUTPUT_EXISTS)
+    except OSError:
+        raise FormatError(UNREADABLE_FILE)
+
+
+def command_plan(args):
+    # the usage checks come first: the count, then the output target
+    if args.samples < 1:
+        raise UsageError(INVALID_THRESHOLD)
+    if args.output is not None and Path(args.output).exists():
+        raise UsageError(OUTPUT_EXISTS)
+    cells, _entry = load_battery(args.battery)
+    ordered = sorted(cells, key=lambda entry: entry[0])
+    lines = plan_lines(ordered, args.samples, args.order)
+    if args.output is None:
+        for line in lines:
+            emit(line)
+        return 0
+    with open_new_output(args.output) as handle:
+        for line in lines:
+            handle.write(line.encode("utf-8"))
+    return 0
+
+
+def command_import(args):
+    # the usage checks come first: the count, the date, the output target
+    if args.samples is not None and args.samples < 1:
+        raise UsageError(INVALID_THRESHOLD)
+    if not is_collected_on(args.collected_on):
+        raise UsageError(INVALID_THRESHOLD)
+    if Path(args.output).exists():
+        raise UsageError(OUTPUT_EXISTS)
+    cells, _entry = load_battery(args.battery)
+    battery_ids = set(cell_id for cell_id, _prompt in cells)
+    prompts = dict(cells)
+    raw = read_bytes(args.responses)
+    entries = []
+    bad = []
+    for number, line in split_json_lines(raw):
+        if line is None:
+            bad.append(number)
+            continue
+        record = parse_response(line)
+        if record is None:
+            bad.append(number)
+        elif args.samples is not None and record[1] >= args.samples:
+            # the sample number is outside the declared range
+            bad.append(number)
+        else:
+            entries.append((number, record))
+    if args.samples is not None:
+        expected = args.samples
+    else:
+        known = [record[1] for _number, record in entries
+                 if record[0] in battery_ids]
+        if not known:
+            # the expected range cannot be derived from an empty set of
+            # known responses; the count must be declared
+            raise UsageError(INVALID_THRESHOLD)
+        expected = max(known) + 1
+    seen = set()
+    present = {}
+    unknown = set()
+    duplicates = set()
+    mismatched = set()
+    empties = set()
+    for _number, (cell, sample, answer, prompt) in entries:
+        if cell not in battery_ids:
+            unknown.add(cell)
+        elif (cell, sample) in seen:
+            duplicates.add((cell, sample))
+        else:
+            seen.add((cell, sample))
+            if prompt is not None and prompt != prompts[cell]:
+                mismatched.add((cell, sample))
+            elif not is_importable(answer):
+                empties.add((cell, sample))
+            else:
+                present[(cell, sample)] = answer
+
+    def missing_lines():
+        for cell_id in sorted(battery_ids):
+            for index in range(expected):
+                if (cell_id, index) not in seen:
+                    yield "%s %s %d\n" % (MISSING_RESPONSE, cell_id, index)
+
+    def finding_lines():
+        for number in sorted(bad):
+            yield "%s %d\n" % (BAD_LINE, number)
+        for cell in sorted(unknown):
+            yield "%s %s\n" % (UNKNOWN_CELL, cell)
+        for cell, sample in sorted(duplicates):
+            yield "%s %s %d\n" % (DUPLICATE_RESPONSE, cell, sample)
+        for cell, sample in sorted(mismatched):
+            yield "%s %s %d\n" % (PROMPT_MISMATCH, cell, sample)
+        for cell, sample in sorted(empties):
+            yield "%s %s %d\n" % (EMPTY_ANSWER, cell, sample)
+
+    blocking = bool(bad or unknown or duplicates or mismatched or empties)
+    missing_found = any((cell, index) not in seen
+                        for cell in battery_ids
+                        for index in range(expected))
+    if blocking or (missing_found and not args.allow_partial):
+        for line in finding_lines():
+            emit(line)
+        for line in missing_lines():
+            emit(line)
+        return 1
+    if args.allow_partial:
+        for line in missing_lines():
+            emit(line)
+    document = observation_document(present, args.label, args.collected_on)
+    text = json.dumps(document, ensure_ascii=True, indent=2) + "\n"
+    with open_new_output(args.output) as handle:
+        handle.write(text.encode("utf-8"))
+    emit("imported: %d cells, %d samples (%s)\n"
+         % (len(set(cell for cell, _sample in present)), len(present),
+            args.output))
+    return 0
 
 
 def load_battery(spec):
@@ -563,6 +716,44 @@ def build_parser():
     series.add_argument("--min-cells", type=int, default=MIN_CELLS,
                         metavar="N")
     series.add_argument("--format", choices=["text", "json"], default="text")
+    plan = commands.add_parser(
+        "plan",
+        help="print one request line per sample, from a battery")
+    plan.add_argument("battery", metavar="BATTERY",
+                      help="a battery file or the bundled public-1")
+    plan.add_argument("--samples", type=int, required=True, metavar="N",
+                      help="the number of samples per cell")
+    plan.add_argument("--order", choices=["cell", "round"], default="cell",
+                      help="cell: cell by cell (the default); round: "
+                           "sample 0 of every cell first")
+    plan.add_argument("-o", "--output", default=None, metavar="FILE",
+                      help="write the lines to a new file instead of the "
+                           "standard output")
+    import_parser = commands.add_parser(
+        "import",
+        help="turn collected response lines into an observation file")
+    import_parser.add_argument("responses", metavar="RESPONSES",
+                               help="the collected responses, one per line")
+    import_parser.add_argument("--battery", required=True, metavar="BATTERY",
+                               help="a battery file or the bundled public-1")
+    import_parser.add_argument("--label", required=True, metavar="LABEL",
+                               help="the label the observation file carries")
+    import_parser.add_argument("--collected-on", required=True,
+                               dest="collected_on", metavar="YYYY-MM-DD",
+                               help="the collection date, as YYYY-MM-DD")
+    import_parser.add_argument("-o", "--output", required=True,
+                               metavar="FILE",
+                               help="the observation file to write (a new "
+                                    "file; nothing is overwritten)")
+    import_parser.add_argument("--samples", type=int, default=None,
+                               metavar="N",
+                               help="the expected samples per cell (the "
+                                    "default: one more than the largest "
+                                    "sample number in the responses)")
+    import_parser.add_argument("--allow-partial", action="store_true",
+                               dest="allow_partial",
+                               help="write the file when responses are only "
+                                    "missing, never when any is wrong")
     return parser
 
 
@@ -574,6 +765,10 @@ def main(argv=None):
             return command_battery(args.format)
         if args.command == "validate":
             return command_validate(args)
+        if args.command == "plan":
+            return command_plan(args)
+        if args.command == "import":
+            return command_import(args)
         if args.command == "stability":
             return command_stability(args)
         if args.command == "series":

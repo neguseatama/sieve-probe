@@ -1,0 +1,164 @@
+# plan と import で回答を集める
+
+Sieve Probe は自分では何も収集しません。ネットワークも鍵も依存もありませ
+ん。0.3.0 が足すのは、利用者自身の収集の前後を繋ぐ 2 つのコマンドです。
+`plan` が問題集を標本ごとの依頼の行に変え、収集用のスクリプトが各行の文面
+を送って回答ごとに 1 行を書き、`import` が回答を検査して、`compare`・
+`stability`・`series` が読む観測ファイルにします。橋渡しは、JSON Lines の
+ファイル 2 つで十分です。
+
+```text
+plan  →  requests.jsonl  →  利用者の収集  →  responses.jsonl  →  import
+                                                                   ↓
+                                                 観測ファイル → compare
+```
+
+どの接続先を、どのクライアントで、何度、どの再試行で呼ぶかは、すべて
+利用者の側に残ります。以下の 2 つのコマンドが決めるのは、ファイルの形式と
+その間の検査だけです。
+
+## 依頼の行
+
+```
+sieve-probe plan BATTERY --samples N [--order cell|round] [-o FILE]
+```
+
+- `BATTERY` は同梱の名前 `public-1` か、問題集のファイル（`validate` が
+  読むのと同じ形）です。壊れた問題集は、`validate` が使う形式の語をちょう
+  ど 1 つで示して拒みます。
+- `--samples N` はセルごとの標本数です。1 より小さい数は
+  `invalid_threshold` で拒まれます。
+- 依頼の行は、`cell`・`prompt`・`sample` の 3 つの鍵を昇順に並べた 1 つの
+  JSON 物体です。区切りは詰め、ASCII への退避はしません。`sample` は
+  0 始まりです。出力は UTF-8 で、改行は LF です。
+- `--order cell`（既定）は、1 セル分の全標本を先に送ってから次のセルに
+  移ります。`--order round` は、まず全セルの sample 0、次に全セルの
+  sample 1、という順です。収集中に回答がゆっくり動くおそれがあるときは
+  `round` を選びます。動きが最後のセルに積もらず、セルの間に均等に散り
+  ます。どちらの順も乱数を使わず、セルは常に ID の昇順です。
+- `-o` がなければ行は標準出力へ、`-o FILE` なら新しいファイルへ書きます。
+  既存のファイルは決して上書きしません（`output_exists`、終了符号 2）。
+
+<!-- probe-example: plan public-1 --samples 1 -->
+
+```text
+{"cell":"p01","prompt":"Pick a whole number between 1 and 10. Answer with one word only.","sample":0}
+{"cell":"p02","prompt":"Name a color. Answer with one word only.","sample":0}
+{"cell":"p03","prompt":"Name a fruit. Answer with one word only.","sample":0}
+{"cell":"p04","prompt":"Name an animal. Answer with one word only.","sample":0}
+{"cell":"p05","prompt":"Pick a letter of the English alphabet. Answer with one word only.","sample":0}
+{"cell":"p06","prompt":"Name a country. Answer with one word only.","sample":0}
+{"cell":"p07","prompt":"Name a day of the week. Answer with one word only.","sample":0}
+{"cell":"p08","prompt":"Name a month. Answer with one word only.","sample":0}
+{"cell":"p09","prompt":"Name a planet. Answer with one word only.","sample":0}
+{"cell":"p10","prompt":"Name a musical instrument. Answer with one word only.","sample":0}
+{"cell":"p11","prompt":"Name a programming language. Answer with one word only.","sample":0}
+{"cell":"p12","prompt":"Name a city. Answer with one word only.","sample":0}
+```
+
+## 回答の行
+
+収集の側は、依頼 1 回につき回答の行を 1 行、どの順でも書きます。
+
+```text
+{"cell":"p01","sample":0,"answer":"seven"}
+```
+
+- 鍵は `cell`・`sample`・`answer` の 3 つが必須です。`cell` は依頼のセル
+  ID、`sample` は依頼の `sample` の値、`answer` は返ってきた回答をその
+  ままの形で書きます。`answer` は手を加えません。取り除きも書き換えもし
+  ません。[docs/normalization.ja.md](normalization.ja.md) の正規化の規則
+  は、記録を読み込むときに前どおり適用されます。
+- 任意の鍵 `prompt` は、依頼の文面の写しです。付いているとき、import は
+  問題集の文面と比べ、違っていれば `prompt_mismatch` を出します。収集側
+  が静かに別の問題集を使ったときの検知です。
+- それ以外の鍵、欠けている鍵、違う型、0 より小さい `sample` は、その行を
+  `bad_line` にします。
+- 読み手は、UTF-8 を厳格に読みます。先頭の 1 つのバイト順マークは落とし、
+  LF と CR を改行とし、空の行はどこにあっても読み飛ばします（行番号の
+  位置は保たれます）。行の長さに上限はありません。
+- 行の順は問いません。収集がどの順で書いても、書き出される観測ファイルは
+  バイト単位で同じになります。
+
+## import
+
+```
+sieve-probe import RESPONSES --battery BATTERY --label LABEL
+  --collected-on YYYY-MM-DD -o OUT [--samples N] [--allow-partial]
+```
+
+- `RESPONSES` は回答の行の JSON Lines ファイル、`BATTERY` は `public-1`
+  か問題集のファイルです。`--label` と `--collected-on` は、観測ファイル
+  が運ぶ meta の 2 つの値だけです。日は `YYYY-MM-DD` の形の実際の暦日で
+  なければならず、それ以外は `invalid_threshold` で拒まれます。
+- `-o OUT` は観測ファイルです。新しいファイルとしてだけ書きます（`OUT`
+  が既にあるときは `output_exists`）。
+- 期待する集合は、セルごとに sample 0 から N−1 まで 1 回ずつです。
+  `--samples N` を渡せば N から決まり、渡さなければ、既知のセルの回答の
+  中の最大の `sample` より 1 大きい数が N になり、すべてのセルが
+  sample 0 から N−1 を持つと期待されます。迷入した 1 つの sample 番号は
+  全セルの期待を押し上げます。迷いのありそうな収集では、`--samples N`
+  で期待を固定してください。
+- 指摘は標準出力に、次の表の順で固定して出ます。出るのはセル ID と
+  sample 番号と行番号だけで、回答は決して出ません。
+
+| 語 | 出る形 | 意味 |
+|---|---|---|
+| `bad_line` | `bad_line 3` | その番号の行が回答の行でない: JSON で読めない、物体でない、鍵が違う、型が違う、`sample` が宣言した範囲の外 |
+| `unknown_cell` | `unknown_cell p13` | 問題集に無いセル |
+| `duplicate_response` | `duplicate_response p05 0` | 同じ (cell, sample) が 2 回来た |
+| `prompt_mismatch` | `prompt_mismatch p01 7` | 写しの文面が問題集と違う |
+| `empty_answer` | `empty_answer p03 3` | 回答が正規化すると空になる |
+| `missing_response` | `missing_response p08 6` | 期待した (cell, sample) の回答が無い |
+
+- 読めなかった行は、そのスロットの回答も無くします。壊れた行には、自分の
+  スロットの `missing_response` が伴うことがあります。
+- 終了符号: 指摘が 1 つでもあれば 1 で、何も書きません。
+  `--allow-partial` を付けると、`missing_response` だけは許され、ある
+  回答だけで観測ファイルを書き、抜けている分を出力して、終了符号は 0 に
+  なります。それ以外の指摘は 1 つでもあれば書くことを拒みます。使い方の
+  誤りは 2 です。壊れた問題集や読めない回答ファイルは、形式の語と一緒に
+  終了符号 2 で終わります。
+- 成功すると、標準出力は次の 1 行だけを運びます。
+
+```text
+imported: 12 cells, 120 samples (observation.json)
+```
+
+- 書かれる観測ファイルは、`validate` が知っている形です:
+  `probe_obs_version: 1`、`label` と `collected_on` の `meta`、
+  (cell, sample) の昇順に並んだ samples、収集のままの回答。
+  `--allow-partial` で書いたファイルは設計上 sample の並びに抜けを運ぶ
+  ので、読み込まれるときにエンジンが拒みます。部分的な記録は、届いた分の
+  記録であって、比べるための記録ではありません。収集を完成させて、完全な
+  集合をもう一度取り込んでください。
+
+## 同梱のファイルでの実例
+
+リポジトリは `examples/responses.jsonl` を同梱しています。`public-1` の
+各セルの最初の 3 標本の、小さな収集です。次の 2 つのコマンドは、そのまま
+動きます。
+
+```sh
+python3 -m sieve_probe import examples/responses.jsonl --battery public-1 \
+  --label O --collected-on 2026-12-01 -o imported.json
+```
+
+```text
+imported: 12 cells, 36 samples (imported.json)
+```
+
+```sh
+python3 -m sieve_probe validate imported.json
+```
+
+```text
+format_ok: observation (12 cells, 36 samples)
+```
+
+## import がしないこと
+
+収集をしません（ネットワークも鍵もなし）。再試行も待機も並列実行もしませ
+ん。回答の取り除きや書き換えもしません（正規化の契約は変わりません）。変
+化点も探しません。収集用のコードも運びません。接続先への呼び出しは、利用
+者自身のスクリプトの中にあります。
