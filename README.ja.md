@@ -1,4 +1,4 @@
-# Sieve Probe v0.2.0
+# Sieve Probe v0.3.0
 
 [English](https://github.com/neguseatama/sieve-probe/blob/main/README.md) | 日本語
 
@@ -12,18 +12,78 @@ AI モデルの接続先が、宣言したモデルと同じような答え方�
 
 1. 同梱の公開の問題集を出します: `sieve-probe battery`（12 問の 1 語回答の
    問い、問題集 `public-1`）。
-2. 自分の手段で、標本ごとに回答を 1 つ集めます。道具は収集しません。
-3. 回答を観測ファイル（JSON、形は下記）に記録します。参照の記録も
-   同じ形で記録します。
-4. 比べます: `sieve-probe compare OBS --reference NAME=FILE --declare NAME`。
-5. 距離、ばらつき、順位、マージン、状態の語を読みます。終了符号が同じ
+2. 収集を計画します: `sieve-probe plan public-1 --samples 10` が標本ごとの
+   依頼の行を出します — この文面を、このセルへ、この回数。
+3. 依頼の行ごとに、自分の手段で回答を 1 つ集めます。道具は収集しません。
+4. 回答を観測ファイルにします:
+   `sieve-probe import responses.jsonl --battery public-1 --label NAME
+   --collected-on YYYY-MM-DD -o observation.json`。
+5. 比べて読みます: `sieve-probe compare OBS --reference NAME=FILE
+   --declare NAME`。距離、ばらつき、順位、マージン、状態の語は、前と同じ
    意味を持ちます。
+
+## 収集は、ファイル 2 つでつながります
+
+`plan` と `import` が、収集の両端を JSON Lines のファイル 2 つで繋ぎます。
+`plan` が依頼の行を書き、収集用のスクリプトが各行の文面を送って回答ごとに
+1 行を書き、`import` が回答を問題集に対して検査して観測ファイルにしま
+す。どの API を、何度、どの再試行で呼ぶかは、利用者の側に残ります。2 つ
+のコマンドが決めるのは、ファイルの形式と、その間の検査だけです。
+
+<!-- probe-example: plan public-1 --samples 1 -->
+
+```text
+{"cell":"p01","prompt":"Pick a whole number between 1 and 10. Answer with one word only.","sample":0}
+{"cell":"p02","prompt":"Name a color. Answer with one word only.","sample":0}
+{"cell":"p03","prompt":"Name a fruit. Answer with one word only.","sample":0}
+{"cell":"p04","prompt":"Name an animal. Answer with one word only.","sample":0}
+{"cell":"p05","prompt":"Pick a letter of the English alphabet. Answer with one word only.","sample":0}
+{"cell":"p06","prompt":"Name a country. Answer with one word only.","sample":0}
+{"cell":"p07","prompt":"Name a day of the week. Answer with one word only.","sample":0}
+{"cell":"p08","prompt":"Name a month. Answer with one word only.","sample":0}
+{"cell":"p09","prompt":"Name a planet. Answer with one word only.","sample":0}
+{"cell":"p10","prompt":"Name a musical instrument. Answer with one word only.","sample":0}
+{"cell":"p11","prompt":"Name a programming language. Answer with one word only.","sample":0}
+{"cell":"p12","prompt":"Name a city. Answer with one word only.","sample":0}
+```
+
+回答の行は、依頼の `cell` と `sample` を写し、`answer` を返ってきたままの
+形で運びます。`prompt` の写しは任意で、付けておくと、収集側が別の問題集を
+使ったときを import が検知できます。同梱の `examples/responses.jsonl`（全
+セルの最初の 3 標本の小さな収集）での実行:
+
+```sh
+python3 -m sieve_probe import examples/responses.jsonl --battery public-1 \
+  --label O --collected-on 2026-12-01 -o imported.json
+```
+
+```text
+imported: 12 cells, 36 samples (imported.json)
+```
+
+回答の行はどの順でも届きます。壊れた行・重複・未知のセル・違う文面・空の
+回答は、閉じた語を 1 つで示され、収集が完全か `--allow-partial` が付いて
+いるとき以外は何も書かれません。行の形式、2 つの順（`cell` と `round`）、
+指摘の語は [docs/collecting.ja.md](docs/collecting.ja.md) にあります。書
+かれたファイルを `compare` が他の観測と同じように読むのは、下の例のとお
+りです。
 
 ## コマンド
 
 - `sieve-probe battery [--format text|json]` — 同梱の問題集を出します。
   回答を集める際の文面になります。問題集は出発点で、最適とは主張しません。
   問いの追加は、版を上げて行います。
+- `sieve-probe plan BATTERY --samples N [--order cell|round] [-o FILE]` —
+  問題集の標本ごとに依頼の行を 1 行出します（JSON Lines: `cell`、
+  `prompt`、`sample`）。`--order cell` はセルごと、`--order round` は同じ
+  時点の標本をセルの間に散らします。`-o` で新しいファイルへ書きます。既
+  存のファイルは拒まれます（`output_exists`）。
+- `sieve-probe import RESPONSES --battery BATTERY --label LABEL
+  --collected-on YYYY-MM-DD -o OUT [--samples N] [--allow-partial]` —
+  集めた回答の行を問題集に対して検査し、観測ファイルにします。指摘は 6
+  つの閉じた語（`bad_line`、`unknown_cell`、`duplicate_response`、
+  `prompt_mismatch`、`empty_answer`、`missing_response`）で、指摘が 1 つ
+  でもあれば何も書かず、`--allow-partial` では欠落だけを許します。
 - `sieve-probe validate FILE [--lint] [--against BATTERY]
   [--format text|json]` — 観測ファイルか問題集ファイルを検査します。形式の
   誤りは、閉じた理由の語をちょうど 1 つで示します。`--lint` は問題集の
@@ -44,7 +104,8 @@ AI モデルの接続先が、宣言したモデルと同じような答え方�
 以下の出力は、すべて実コマンドの実際の出力です。入力は
 [examples/](examples) の記録です。`A.json` と `B.json` は 2 件の参照の
 記録、`O.json` は `p01`..`p06` が `A` に従い `p07`..`p12` が別のパターンに
-従う記録、`battery.json` は同梱の問題集 `public-1` のバイト単位の複製です。
+従う記録、`battery.json` は同梱の問題集 `public-1` のバイト単位の複製、
+`responses.jsonl` は全セルの最初の 3 標本の小さな収集です。
 ファイルはリポジトリとソース配布物に同梱されるので、コマンドはそのまま
 再実行できます。
 
@@ -207,12 +268,15 @@ row 2 A.json label=A collected_on=2026-12-01 common_cells 12 s_obs 0.034852 dist
 ## 終了符号
 
 - `0` — 観測が許容の中にあり、宣言した参照が最も近い（`series` はすべての
-  行）。
+  行）。`import` は、ファイルを書けたとき。
 - `1` — それ以外の観測の結果（`beyond_noise_allowance` か
-  `nearest_is_other`。`stability` は返しません）。
+  `nearest_is_other`。`stability` は返しません）。`import` は、指摘が書
+  くことを拒んだとき。
 - `2` — 使い方の誤り、形式の誤り、`too_few_samples`。
 
 マージンの語と、`--lint`・`--against` の指摘は、この終了符号を変えません。
+`import` の指摘は変えます: 指摘は終了符号 1 で書くことを拒み、
+`--allow-partial` は欠落だけを許します。
 
 ## 閉じた語
 
@@ -235,9 +299,14 @@ row 2 A.json label=A collected_on=2026-12-01 common_cells 12 s_obs 0.034852 dist
 指摘の語（`--lint` と `--against`）: `duplicate_prompt`・
 `similar_prompt`・`cell_not_in_battery`・`battery_cell_not_observed`。
 
+取り込みの指摘の語（この順で出ます）: `bad_line`・
+`unknown_cell`・`duplicate_response`・`prompt_mismatch`・`empty_answer`・
+`missing_response`。
+
 使い方の語: `missing_reference`・`duplicate_reference_name`・
 `invalid_reference_spec`・`declared_not_in_references`・
-`invalid_threshold`・`lint_needs_battery`・`against_needs_observation`。
+`invalid_threshold`・`lint_needs_battery`・`against_needs_observation`・
+`output_exists`。
 
 ## 観測ファイルの形
 
@@ -255,12 +324,15 @@ row 2 A.json label=A collected_on=2026-12-01 common_cells 12 s_obs 0.034852 dist
 
 - `meta` の 3 つの鍵は任意の文字列で、どれも省けます。それ以外の `meta`
   の鍵は受け付けません。`series` は行のために `label` と `collected_on`
-  を読み、`setting` を出すことはありません。
+  を読み、`setting` を出すことはありません。`import` はこの形で、与えら
+  れた `label` と `collected_on` を `meta` に入れ、samples を (cell,
+  sample) の昇順で並べて書きます。
 - `sample` の番号は、セルの中で 0 から始まり、欠けも重複もありません。
 - `answer` は文字列です。回答は数える前に正規化されます: Unicode NFKC、
   小文字化、その後で空白と句読点の閉じた集合を前後だけ取り除く。規則と
   例は [docs/normalization.ja.md](docs/normalization.ja.md) にあります。
-  正規化して空になる回答は、1 つの空の値として数えられます。
+  正規化して空になる回答は、1 つの空の値として数えられます。`import` は
+  そのような回答を書かず、`empty_answer` として示します。
 
 ## JSON の出力
 
