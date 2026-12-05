@@ -67,6 +67,17 @@ def run_cli(*args, cwd=None):
         capture_output=True, cwd=str(cwd or REPO), env=environment)
 
 
+def stderr_of(proc):
+    """Return the standard error with the platform endings folded to LF.
+
+    The usage errors leave through the one shared text mode standard
+    error writer, which the platform ends with CRLF on Windows; the
+    stderr word pins compare the bytes after this normalization, on
+    every platform.
+    """
+    return proc.stderr.replace(b"\r\n", b"\n")
+
+
 def write_lines(folder, name, lines):
     path = Path(folder) / name
     path.write_bytes("".join(line + "\n" for line in lines).encode("utf-8"))
@@ -201,7 +212,8 @@ class PlanErrors(unittest.TestCase):
         for count in ("0", "-1", "-12"):
             proc = run_cli("plan", "public-1", "--samples", count)
             self.assertEqual(proc.returncode, 2, proc.stdout)
-            self.assertEqual(proc.stderr, b"usage_error: invalid_threshold\n")
+            self.assertEqual(stderr_of(proc),
+                             b"usage_error: invalid_threshold\n")
             self.assertEqual(proc.stdout, b"")
 
     def test_a_broken_battery_names_the_reason(self):
@@ -230,7 +242,8 @@ class PlanErrors(unittest.TestCase):
             proc = run_cli("plan", "public-1", "--samples", "1",
                            "-o", target)
             self.assertEqual(proc.returncode, 2)
-            self.assertEqual(proc.stderr, b"usage_error: output_exists\n")
+            self.assertEqual(stderr_of(proc),
+                             b"usage_error: output_exists\n")
             self.assertEqual(proc.stdout, b"")
             self.assertEqual(target.read_bytes(), b"keep me")
 
@@ -469,7 +482,8 @@ class ImportFindings(unittest.TestCase):
                            "--label", "L", "--collected-on", "2026-12-05",
                            "-o", output)
             self.assertEqual(proc.returncode, 2)
-            self.assertEqual(proc.stderr, b"usage_error: output_exists\n")
+            self.assertEqual(stderr_of(proc),
+                             b"usage_error: output_exists\n")
             self.assertEqual(proc.stdout, b"")
             for date in ("2026/12/05", "2026-13-05", "2026-2-05",
                          "2026-02-30", "20260205", "２０２６-１２-０５"):
@@ -477,14 +491,14 @@ class ImportFindings(unittest.TestCase):
                                "--label", "L", "--collected-on", date,
                                "-o", Path(folder) / "other.json")
                 self.assertEqual(proc.returncode, 2, date)
-                self.assertEqual(proc.stderr,
+                self.assertEqual(stderr_of(proc),
                                  b"usage_error: invalid_threshold\n", date)
             proc = run_cli("import", path, "--battery", "public-1",
                            "--label", "L", "--collected-on", "2026-12-05",
                            "-o", Path(folder) / "third.json",
                            "--samples", "0")
             self.assertEqual(proc.returncode, 2)
-            self.assertEqual(proc.stderr,
+            self.assertEqual(stderr_of(proc),
                              b"usage_error: invalid_threshold\n")
 
     def test_an_empty_collection_cannot_derive_the_range(self):
@@ -492,7 +506,7 @@ class ImportFindings(unittest.TestCase):
             path = write_lines(folder, "responses.jsonl", [])
             proc, output = do_import(folder, [])
             self.assertEqual(proc.returncode, 2)
-            self.assertEqual(proc.stderr,
+            self.assertEqual(stderr_of(proc),
                              b"usage_error: invalid_threshold\n")
             self.assertFalse(output.exists())
             proc, output = do_import(folder, [],
