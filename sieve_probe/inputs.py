@@ -112,8 +112,15 @@ def _version_is_one(document, key):
             and value == VERSION)
 
 
-def build_observation(document):
-    """Validate one observation document and return an Observation."""
+def _observation_entries(document, allow_gaps):
+    """Validate one observation document and return its raw samples in
+    the order the file carries them.
+
+    The gap check is the only one that can be skipped: a duplicate
+    sample stays a format error for both readers, so the strict reader
+    and the gap-allowing one accept exactly the same files except for
+    the sequence gaps.
+    """
     if not isinstance(document, dict):
         raise FormatError(NOT_OBJECT)
     if not _version_is_one(document, OBSERVATION_VERSION_KEY):
@@ -135,8 +142,7 @@ def build_observation(document):
     samples = document["samples"]
     if not isinstance(samples, list):
         raise FormatError(SAMPLES_NOT_LIST)
-    record = Observation()
-    indices = {}
+    entries = []
     for entry in samples:
         if not isinstance(entry, dict):
             raise FormatError(SAMPLE_ENTRY_NOT_OBJECT)
@@ -152,14 +158,34 @@ def build_observation(document):
         answer = entry.get("answer")
         if not isinstance(answer, str):
             raise FormatError(ANSWER_NOT_STRING)
+        entries.append((cell, index, answer))
+    indices = {}
+    for cell, index, _answer in entries:
         indices.setdefault(cell, []).append(index)
-        record.add_sample(cell, index, normalize_answer(answer))
     for cell, seen in indices.items():
         if len(set(seen)) != len(seen):
             raise FormatError(SAMPLE_SEQUENCE_DUPLICATE)
-        if sorted(seen) != list(range(len(seen))):
+        if not allow_gaps and sorted(seen) != list(range(len(seen))):
             raise FormatError(SAMPLE_SEQUENCE_GAP)
+    return entries
+
+
+def build_observation(document):
+    """Validate one observation document and return an Observation."""
+    record = Observation()
+    for cell, index, answer in _observation_entries(document, False):
+        record.add_sample(cell, index, normalize_answer(answer))
     return record
+
+
+def observation_entries(document):
+    """Validate one observation document and return its raw samples.
+
+    The answers come back exactly as the file carries them, and the
+    sample sequences may carry gaps: this is the reader of the commands
+    that continue a partial recording (`plan --missing` and `merge`).
+    """
+    return _observation_entries(document, True)
 
 
 def build_battery(document):
@@ -217,6 +243,16 @@ def validate_document(document):
 def load_observation(path):
     """Read, parse and validate an observation or reference file."""
     return build_observation(parse_json(read_bytes(path)))
+
+
+def load_observation_entries(path):
+    """The raw samples of an observation file, gaps allowed.
+
+    A separate entry from `load_observation`, whose behavior is
+    unchanged: the strict commands keep refusing a partial recording,
+    and this reader only feeds `plan --missing` and `merge`.
+    """
+    return observation_entries(parse_json(read_bytes(path)))
 
 
 def validate_file(path):

@@ -1,4 +1,4 @@
-# Sieve Probe v0.3.0
+# Sieve Probe v0.4.0
 
 English | [日本語](https://github.com/neguseatama/sieve-probe/blob/main/README.ja.md)
 
@@ -29,8 +29,12 @@ The tool collects nothing: no network access, no keys, no dependencies beyond th
 files. `plan` writes the request lines; your collection script sends the
 prompt of each line and writes one response line per answer; `import`
 checks the responses against the battery and writes the observation file.
-Which API to call, how often, and with which retries stay on your side —
-the two commands fix only the file formats and the checks between them.
+If a collection came back short, the same two commands fill the rest in:
+`plan --missing` prints the request lines the partial recording lacks, so
+only the absent part is collected, and `merge` joins the pieces into one
+complete observation file. Which API to call, how often, and with which
+retries stay on your side — the commands fix only the file formats and
+the checks between them.
 
 <!-- probe-example: plan public-1 --samples 1 -->
 
@@ -77,11 +81,13 @@ like any other observation, as the examples below show.
 - `sieve-probe battery [--format text|json]` — print the bundled battery,
   so answers can be collected against it. The battery is a starting point,
   not a claimed-best set; new questions arrive with a version bump.
-- `sieve-probe plan BATTERY --samples N [--order cell|round] [-o FILE]` —
-  print one request line per sample of the battery (JSON Lines: `cell`,
-  `prompt`, `sample`). `--order cell` goes cell by cell, `--order round`
-  spreads the samples of a moment over the cells. With `-o` the lines go
-  to a new file; an existing file is refused (`output_exists`).
+- `sieve-probe plan BATTERY --samples N [--missing PARTIAL]
+  [--order cell|round] [-o FILE]` — print one request line per sample of
+  the battery (JSON Lines: `cell`, `prompt`, `sample`). `--order cell`
+  goes cell by cell, `--order round` spreads the samples of a moment over
+  the cells. With `--missing PARTIAL` only the lines a partial recording
+  lacks are printed. With `-o` the lines go to a new file; an existing
+  file is refused (`output_exists`).
 - `sieve-probe import RESPONSES --battery BATTERY --label LABEL
   --collected-on YYYY-MM-DD -o OUT [--samples N] [--allow-partial]` —
   check the collected response lines against the battery and write the
@@ -89,6 +95,14 @@ like any other observation, as the examples below show.
   `unknown_cell`, `duplicate_response`, `prompt_mismatch`, `empty_answer`,
   `missing_response`); with any finding nothing is written, with
   `--allow-partial` only missing responses are forgiven.
+- `sieve-probe merge INPUT INPUT [INPUT ...] --label LABEL
+  --collected-on YYYY-MM-DD -o OUT [--allow-partial]` — join two or more
+  observation files (each may carry gaps) into one observation file: the
+  samples sorted by (cell, sample), the answers exactly as the inputs
+  carry them, the meta from the options, and bytes that do not depend on
+  the input order. The findings are two closed words (`overlapping_sample`,
+  `missing_response`); with any finding nothing is written, with
+  `--allow-partial` only the missing samples are forgiven.
 - `sieve-probe validate FILE [--lint] [--against BATTERY]
   [--format text|json]` — check an observation or battery file; a format
   problem is reported as exactly one closed reason word. `--lint` compares
@@ -111,8 +125,11 @@ Every output shown below is the real output of the command, run on the
 recordings in [examples/](examples): `A.json` and `B.json` are two
 reference recordings, `O.json` follows `A` in the first six cells and a
 second pattern in the last six, `battery.json` is a byte-for-byte copy
-of the bundled battery `public-1`, and `responses.jsonl` is a small
-collection of the first three samples of every cell. The files ship with
+of the bundled battery `public-1`, `responses.jsonl` is a small
+collection of the first three samples of every cell, and the gap-filling
+flow of [docs/collecting.md](docs/collecting.md) runs on
+`responses_gap.jsonl`, `responses_one.jsonl` and the partial recording
+`partial.json` (one sample short, by design). The files ship with
 the repository and with the source distribution, so the commands can be
 replayed as they are.
 
@@ -287,16 +304,17 @@ than the noise (0.069703), so the margin word is `declared_separated`.
 ## Exit codes
 
 - `0` — the observation sits within the allowance and the declared
-  reference is nearest (`series`: every row); `import`: the file was
-  written.
+  reference is nearest (`series`: every row); `import` and `merge`: the
+  file was written.
 - `1` — any other observation result (`beyond_noise_allowance` or
-  `nearest_is_other`; `stability` never returns it); `import`: findings
-  denied the writing.
+  `nearest_is_other`; `stability` never returns it); `import` and
+  `merge`: findings denied the writing.
 - `2` — a usage error, a format error, or `too_few_samples`.
 
 The margin word and the findings of `--lint` and `--against` do not change
-these codes. The findings of `import` do: they deny the writing with exit
-code 1, or forgive the missing ones with `--allow-partial`.
+these codes. The findings of `import` and `merge` do: they deny the
+writing with exit code 1, or forgive the missing ones with
+`--allow-partial`.
 
 ## Closed words
 
@@ -321,10 +339,14 @@ Import findings, printed in this order: `bad_line`,
 `unknown_cell`, `duplicate_response`, `prompt_mismatch`, `empty_answer`,
 `missing_response`.
 
+Merge findings, printed in this order: `overlapping_sample`, then the
+import word `missing_response` for the holes the merged sequences still
+hold.
+
 Usage words: `missing_reference`, `duplicate_reference_name`,
 `invalid_reference_spec`, `declared_not_in_references`,
 `invalid_threshold`, `lint_needs_battery`, `against_needs_observation`,
-`output_exists`.
+`sample_out_of_range`, `output_exists`.
 
 ## The shape of an observation file
 
@@ -346,7 +368,11 @@ Usage words: `missing_reference`, `duplicate_reference_name`,
   the `meta` holding the `label` and the `collected_on` it was given,
   and the samples sorted by (cell, sample).
 - `sample` numbers run from 0 upward within a cell, without gaps or
-  duplicates.
+  duplicates — this is the shape every command of the engine reads. A
+  recording written with `import --allow-partial` carries gaps by
+  design; `plan --missing` and `merge` are the two commands that read
+  such a file, and everything else keeps refusing it with
+  `sample_sequence_gap`.
 - `answer` is a string. Answers are normalized before counting: Unicode
   NFKC, lower case, then the closed sets of whitespace and punctuation are
   stripped at both ends only. The rules and the examples are in

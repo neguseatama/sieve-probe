@@ -1,6 +1,6 @@
 # Reading the margin and the top cells
 
-The reading rules below are those of Sieve Probe 0.3.0: what the `margin`
+The reading rules below are those of Sieve Probe 0.4.0: what the `margin`
 line and the top cells of `compare` say, and which numbers `stability` and
 `series` add. The example output comes from the shipped `examples/`
 recordings; every number is computed with exact fractions and rounded to
