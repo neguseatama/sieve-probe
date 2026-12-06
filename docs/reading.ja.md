@@ -1,9 +1,10 @@
 # マージンと上位のセルの読み方
 
-以下は Sieve Probe 0.4.0 の読み方の規則です。`compare` の `margin` の行と
-上位のセルが何を言っているか、`stability` と `series` がどの数を足すか。
-出力例は同梱の `examples/` の記録からのもので、数はすべて厳密な分数で
-計算され、出力の直前に 1 回だけ六桁へ丸められます。
+以下は Sieve Probe 0.5.0 の読み方の規則です。`compare` の `margin` の行と
+上位のセルが何を言っているか、`stability` と `series` がどの数を足すか、
+`coverage` コマンドと `series` の `--gaps` が何を足すか。出力例は同梱の
+`examples/` の記録からのもので、数はすべて厳密な分数で計算され、出力の直前
+に 1 回だけ六桁へ丸められます。
 
 ## マージン
 
@@ -76,3 +77,55 @@ nearest: nearest_is_declared
 `series` は、記録 1 件を 1 行に出します。行の順は、利用者がコマンドライン
 で並べた順のままです。各行の数は、その記録を単独で `compare` したときの
 数と同じで、マージンも付きます。日付で並べ替えず、変化点も探しません。
+
+## coverage
+
+`coverage` は、参照ごとに、共通セル（両方にあるセル。標本数の下限による
+絞り込みはしない）の上で、観測の回答のうち参照に一度も現れないものの標本
+数を数えます。距離が大きい理由は「分布の形が違う」のか「参照に無い回答が
+出ている」のかのどちらかで、`coverage` はこの 2 つを分けます。
+
+<!-- probe-example: coverage examples/O.json --reference A=examples/A.json --reference B=examples/B.json -->
+
+```text
+reference A: cells 12 samples 120 unseen_samples 0 unseen_share 0.000000
+reference B: cells 12 samples 120 unseen_samples 0 unseen_share 0.000000
+```
+
+`unseen_samples` は、正規化後の回答が、そのセルの参照の回答の集合に無い
+観測標本の数です。`samples` は共通セルの観測標本の合計です。
+`unseen_share` はその比です。共通セルが 0 件の参照は、3 つの数値欄が
+`none` になります。unseen があるセルは、その件数と標本数と割合を 1 行で
+出します。
+
+```text
+cell p01 reference A unseen 3 of 10 share 0.300000
+```
+
+回答は決して出ず、判断の語は足しません。終了符号は、入力が誤っていない
+かぎり 0 です。
+
+## series --gaps
+
+`--gaps` を付けると、`series` の各行の末尾に 2 つの数が足ります。
+
+- `room` — 許容までの余裕（`s_obs + s_ref − distance`）。`s_ref` は宣言
+  した参照のノイズ、`distance` は宣言した参照までの距離です。負なら距離が
+  許容の外にあります。値は厳密な分数から計算し、1 回だけ丸めます。丸めた
+  値どうしの引き算は、最後の桁で 1 つずれることがあります。
+- `room_change` — 前の行の `room` との差（今の行 − 前の行）。最初の行と、
+  前の行が `too_few_samples` の行は `none` です。
+
+<!-- probe-example: series examples/O.json examples/A.json --reference A=examples/A.json --reference B=examples/B.json --declare A --gaps -->
+
+```text
+row 1 O.json label=O collected_on=2026-12-01 common_cells 12 s_obs 0.079681 distance 0.033327 s_ref 0.034852 status within_noise_allowance nearest nearest_is_declared margin +0.079681 confusable room +0.081206 room_change none
+row 2 A.json label=A collected_on=2026-12-01 common_cells 12 s_obs 0.034852 distance 0.000000 s_ref 0.034852 status within_noise_allowance nearest nearest_is_declared margin +0.191165 declared_separated room +0.069703 room_change -0.011503
+```
+
+行 1: `room = 0.079681 + 0.034852 − 0.033327 = 0.081206`。行 2:
+`room = 0.034852 + 0.034852 − 0.000000 = 0.069703`、`room_change =
+0.069703 − 0.081206 = −0.011503`。符号はマージンと同じ流儀で、正は `+`、
+負は `−`、零は符号なしです。`too_few_samples` の行は
+`room none room_change none` で、`--gaps` を付けない `series` の出力は
+変わりません。

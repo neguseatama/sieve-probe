@@ -1,4 +1,4 @@
-# Sieve Probe v0.4.0
+# Sieve Probe v0.5.0
 
 English | [日本語](https://github.com/neguseatama/sieve-probe/blob/main/README.ja.md)
 
@@ -21,7 +21,7 @@ The tool collects nothing: no network access, no keys, no dependencies beyond th
    --collected-on YYYY-MM-DD -o observation.json`.
 5. Compare and read: `sieve-probe compare OBS --reference NAME=FILE
    --declare NAME`. The distances, the noise values, the ranks, the margin
-   and the status words carry the same meaning as before.
+   and the status words carry the same meaning as before. Two more numbers help read the distance: `coverage` counts the observation answers a reference never shows, and `series --gaps` tracks the allowance slack from recording to recording.
 
 ## The collection, as two files
 
@@ -115,8 +115,16 @@ like any other observation, as the examples below show.
 - `sieve-probe stability FILE [--min-samples N] [--min-cells N] [--top N]
   [--format text|json]` — the noise of one recording, without references.
 - `sieve-probe series OBS [OBS ...] --reference NAME=FILE [--reference ...]
-  --declare NAME [--min-samples N] [--min-cells N] [--format text|json]` —
-  several recordings as one compare row each, in the order they are given.
+  --declare NAME [--min-samples N] [--min-cells N] [--format text|json]
+  [--gaps]` — several recordings as one compare row each, in the order
+  they are given. `--gaps` appends the allowance slack (`room`) and its
+  row-to-row change (`room_change`) to every row.
+- `sieve-probe coverage OBS --reference NAME=FILE [--reference ...]
+  [--format text|json]` — count, per reference, the observation samples
+  whose answer never appears in the reference on the shared cells. The
+  output carries cell ids, sample counts and shares only; no answer
+  string is ever printed, and the exit code is 0 unless the input is
+  wrong.
 - `sieve-probe --version`.
 
 ## The examples used below
@@ -301,11 +309,45 @@ Row 2 shows the case where the declared reference separates: recording `A`
 sits exactly on reference `A`, and the distance to `B` (0.191165) is larger
 than the noise (0.069703), so the margin word is `declared_separated`.
 
+`--gaps` appends two numbers to every row: `room`, the allowance slack
+(`s_obs + s_ref − distance`, so a negative value means the distance sits
+outside the allowance), and `room_change`, the difference from the
+previous row's `room`. A `too_few_samples` row carries `none` for both,
+and the row after it carries `none` for `room_change` as well.
+
+<!-- probe-example: series examples/O.json examples/A.json --reference A=examples/A.json --reference B=examples/B.json --declare A --gaps -->
+
+```text
+row 1 O.json label=O collected_on=2026-12-01 common_cells 12 s_obs 0.079681 distance 0.033327 s_ref 0.034852 status within_noise_allowance nearest nearest_is_declared margin +0.079681 confusable room +0.081206 room_change none
+row 2 A.json label=A collected_on=2026-12-01 common_cells 12 s_obs 0.034852 distance 0.000000 s_ref 0.034852 status within_noise_allowance nearest nearest_is_declared margin +0.191165 declared_separated room +0.069703 room_change -0.011503
+```
+
+## coverage
+
+`coverage OBS --reference NAME=FILE [...]` counts, per reference, the
+observation samples whose answer never appears in the reference on the
+shared cells (the cells present in both, with no sample-count filter). It
+separates the two reasons a distance can be large: a different shape, or
+an answer the reference never shows. The output carries cell ids, sample
+counts and shares only; no answer string is ever printed, and no judgment
+word is added — the exit code is 0 unless the input is wrong.
+
+<!-- probe-example: coverage examples/O.json --reference A=examples/A.json --reference B=examples/B.json -->
+
+```text
+reference A: cells 12 samples 120 unseen_samples 0 unseen_share 0.000000
+reference B: cells 12 samples 120 unseen_samples 0 unseen_share 0.000000
+```
+
+A reference with no shared cells prints `none` for the three numeric
+columns. A cell whose observation carries answers the reference does not
+is listed with its unseen count, its sample count and its share.
+
 ## Exit codes
 
 - `0` — the observation sits within the allowance and the declared
   reference is nearest (`series`: every row); `import` and `merge`: the
-  file was written.
+  file was written; `coverage`: always, unless the input is wrong.
 - `1` — any other observation result (`beyond_noise_allowance` or
   `nearest_is_other`; `stability` never returns it); `import` and
   `merge`: findings denied the writing.
@@ -387,9 +429,10 @@ names and `sha256`, the number of shared cells, `s_obs`, per reference the
 `distance`, `s_ref` and `rank`, the distance of every shared cell together
 with its `noise_obs` and its `noise_ref` per reference, the `margin`
 object (when there are two or more references) and, on `--top N`, the
-`top_cells` array. `validate`, `stability` and `series` print documents of
-the same family, with their findings, per-cell values and rows. The
-numbers carry six decimals. Answer strings are never part of any output.
+`top_cells` array. `validate`, `stability`, `series` and `coverage` print
+documents of the same family, with their findings, per-cell values and
+rows. The numbers carry six decimals. Answer strings are never part of
+any output.
 
 ## Determinism
 
