@@ -1,7 +1,8 @@
 # Reading the margin and the top cells
 
-The reading rules below are those of Sieve Probe 0.4.0: what the `margin`
-line and the top cells of `compare` say, and which numbers `stability` and
+The reading rules below are those of Sieve Probe 0.5.0: what the `margin`
+line and the top cells of `compare` say, which numbers `stability` and
+`series` add, and what the `coverage` command and the `--gaps` flag of
 `series` add. The example output comes from the shipped `examples/`
 recordings; every number is computed with exact fractions and rounded to
 six decimals once, right before the output.
@@ -83,3 +84,59 @@ the reading stays with the user.
 given on the command line. Every row carries the same numbers a standalone
 `compare` prints for that recording, including the margin. It does not
 sort by date and it does not look for change points.
+
+## coverage
+
+`coverage` counts, per reference, the observation samples whose answer
+never appears in the reference on the shared cells (the cells present in
+both, with no sample-count filter). A large distance can come from either
+a different shape or an answer the reference never shows; `coverage`
+separates the two.
+
+<!-- probe-example: coverage examples/O.json --reference A=examples/A.json --reference B=examples/B.json -->
+
+```text
+reference A: cells 12 samples 120 unseen_samples 0 unseen_share 0.000000
+reference B: cells 12 samples 120 unseen_samples 0 unseen_share 0.000000
+```
+
+`unseen_samples` is the count of observation samples whose normalized
+answer does not appear in the reference's answer set for that cell;
+`samples` is the observation total on the shared cells; `unseen_share` is
+the ratio of the two. A reference with no shared cells prints `none` for
+the three numeric columns. A cell with unseen samples is listed with its
+own count, total and share:
+
+```text
+cell p01 reference A unseen 3 of 10 share 0.300000
+```
+
+No answer string is ever printed, and no judgment word is added. The exit
+code is 0 unless the input is wrong.
+
+## series --gaps
+
+`--gaps` appends two numbers to every row of `series`:
+
+- `room` — the allowance slack, `s_obs + s_ref − distance`, where `s_ref`
+  is the noise of the declared reference and `distance` is the distance to
+  it. A negative value means the distance sits outside the allowance. The
+  value is computed from exact fractions and rounded once; subtracting the
+  rounded values can differ by one in the last digit.
+- `room_change` — the difference between this row's `room` and the
+  previous row's `room` (this row minus the previous row). The first row
+  and the row after a `too_few_samples` row carry `none`.
+
+<!-- probe-example: series examples/O.json examples/A.json --reference A=examples/A.json --reference B=examples/B.json --declare A --gaps -->
+
+```text
+row 1 O.json label=O collected_on=2026-12-01 common_cells 12 s_obs 0.079681 distance 0.033327 s_ref 0.034852 status within_noise_allowance nearest nearest_is_declared margin +0.079681 confusable room +0.081206 room_change none
+row 2 A.json label=A collected_on=2026-12-01 common_cells 12 s_obs 0.034852 distance 0.000000 s_ref 0.034852 status within_noise_allowance nearest nearest_is_declared margin +0.191165 declared_separated room +0.069703 room_change -0.011503
+```
+
+Row 1: `room = 0.079681 + 0.034852 − 0.033327 = 0.081206`. Row 2:
+`room = 0.034852 + 0.034852 − 0.000000 = 0.069703`, and `room_change =
+0.069703 − 0.081206 = −0.011503`. The sign follows the same convention as
+the margin: `+` for positive, `−` for negative, no sign for zero. A
+`too_few_samples` row carries `room none room_change none`, and the plain
+`series` output (without `--gaps`) is unchanged.

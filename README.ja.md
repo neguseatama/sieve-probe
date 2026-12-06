@@ -1,4 +1,4 @@
-# Sieve Probe v0.4.0
+# Sieve Probe v0.5.0
 
 [English](https://github.com/neguseatama/sieve-probe/blob/main/README.md) | 日本語
 
@@ -20,7 +20,7 @@ AI モデルの接続先が、宣言したモデルと同じような答え方�
    --collected-on YYYY-MM-DD -o observation.json`。
 5. 比べて読みます: `sieve-probe compare OBS --reference NAME=FILE
    --declare NAME`。距離、ばらつき、順位、マージン、状態の語は、前と同じ
-   意味を持ちます。
+   意味を持ちます。距離の読み方を助ける数が 2 つあります: `coverage` が参照に一度も現れない回答を数え、`series --gaps` が許容までの余裕を記録の間で追います。
 
 ## 収集は、ファイル 2 つでつながります
 
@@ -107,8 +107,15 @@ imported: 12 cells, 36 samples (imported.json)
 - `sieve-probe stability FILE [--min-samples N] [--min-cells N] [--top N]
   [--format text|json]` — 参照なしで、記録 1 件のばらつきを測ります。
 - `sieve-probe series OBS [OBS ...] --reference NAME=FILE [--reference ...]
-  --declare NAME [--min-samples N] [--min-cells N] [--format text|json]` —
-  複数の記録を、指定した順に、1 記録 1 行の compare 行として並べます。
+  --declare NAME [--min-samples N] [--min-cells N] [--format text|json]
+  [--gaps]` — 複数の記録を、指定した順に、1 記録 1 行の compare
+  行として並べます。`--gaps` を付けると、各行に許容までの余裕
+  （`room`）とその行間の差（`room_change`）を足します。
+- `sieve-probe coverage OBS --reference NAME=FILE [--reference ...]
+  [--format text|json]` — 参照ごとに、共通セルの上で、観測の回答
+  のうち参照に一度も現れないものの標本数を数えます。出力はセル ID
+  と件数と割合だけで、回答は決して出ず、終了符号は入力が誤って
+  いないかぎり 0 です。
 - `sieve-probe --version`。
 
 ## 下記の出力例について
@@ -280,10 +287,42 @@ row 2 A.json label=A collected_on=2026-12-01 common_cells 12 s_obs 0.034852 dist
 ちょうど乗っていて、`B` までの距離（0.191165）はノイズ（0.069703）より
 大きいので、マージンの語は `declared_separated` になります。
 
+`--gaps` を付けると、各行の末尾に 2 つの数が足ります: `room` は許容までの
+余裕（`s_obs + s_ref − distance`。負なら距離が許容の外）、`room_change` は
+前の行の `room` との差です。`too_few_samples` の行は両方とも `none` で、
+その次の行の `room_change` も `none` になります。
+
+<!-- probe-example: series examples/O.json examples/A.json --reference A=examples/A.json --reference B=examples/B.json --declare A --gaps -->
+
+```text
+row 1 O.json label=O collected_on=2026-12-01 common_cells 12 s_obs 0.079681 distance 0.033327 s_ref 0.034852 status within_noise_allowance nearest nearest_is_declared margin +0.079681 confusable room +0.081206 room_change none
+row 2 A.json label=A collected_on=2026-12-01 common_cells 12 s_obs 0.034852 distance 0.000000 s_ref 0.034852 status within_noise_allowance nearest nearest_is_declared margin +0.191165 declared_separated room +0.069703 room_change -0.011503
+```
+
+## coverage
+
+`coverage OBS --reference NAME=FILE [...]` は、参照ごとに、共通セル
+（両方にあるセル。標本数の下限による絞り込みはしない）の上で、観測の
+回答のうち参照に一度も現れないものの標本数を数えます。距離が大きい理由を
+「分布の形が違う」のか「参照に無い回答が出ている」のかに分けて読めるように
+します。出力はセル ID と件数と割合だけで、回答は決して出ず、判断の語は
+足しません — 終了符号は、入力が誤っていないかぎり 0 です。
+
+<!-- probe-example: coverage examples/O.json --reference A=examples/A.json --reference B=examples/B.json -->
+
+```text
+reference A: cells 12 samples 120 unseen_samples 0 unseen_share 0.000000
+reference B: cells 12 samples 120 unseen_samples 0 unseen_share 0.000000
+```
+
+共通セルが 0 件の参照は、3 つの数値欄が `none` になります。観測に参照に
+無い回答があるセルは、その件数と標本数と割合を 1 行で出します。
+
 ## 終了符号
 
 - `0` — 観測が許容の中にあり、宣言した参照が最も近い（`series` はすべての
-  行）。`import` と `merge` は、ファイルを書けたとき。
+  行）。`import` と `merge` は、ファイルを書けたとき。`coverage` は、入力が
+  誤っていないかぎり常に 0。
 - `1` — それ以外の観測の結果（`beyond_noise_allowance` か
   `nearest_is_other`。`stability` は返しません）。`import` と `merge`
   は、指摘が書くことを拒んだとき。
@@ -362,9 +401,9 @@ row 2 A.json label=A collected_on=2026-12-01 common_cells 12 s_obs 0.034852 dist
 共通セルの数、`s_obs`、参照ごとの `distance` と `s_ref` と `rank`、セル
 ごとの距離とその `noise_obs` と参照ごとの `noise_ref`、`margin` の物体
 （参照が 2 つ以上のとき）、そして `--top N` のとき `top_cells` の配列を
-出します。`validate`・`stability`・`series` は、同じ一族の文書として、
-それぞれの指摘・セルごとの値・行を出します。数は小数 6 桁です。回答の
-文字列は、どの出力にも現れません。
+出します。`validate`・`stability`・`series`・`coverage` は、同じ一族の
+文書として、それぞれの指摘・セルごとの値・行を出します。数は小数 6 桁です。
+回答の文字列は、どの出力にも現れません。
 
 ## 決定論
 

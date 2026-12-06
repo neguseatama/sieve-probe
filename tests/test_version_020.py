@@ -75,7 +75,7 @@ class Version020(unittest.TestCase):
     PYPROJECT = (REPO / "pyproject.toml").read_text(encoding="utf-8")
 
     def test_the_module_version(self):
-        self.assertEqual(sieve_probe.__version__, "0.4.0")
+        self.assertEqual(sieve_probe.__version__, "0.5.0")
 
     def test_pyproject_version(self):
         m = re.search(r'(?m)^version = "([^"]+)"', self.PYPROJECT)
@@ -85,12 +85,12 @@ class Version020(unittest.TestCase):
         changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
         m = re.search(r"(?m)^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$",
                       changelog)
-        self.assertEqual(m.groups(), ("0.4.0", "2026-12-05"))
+        self.assertEqual(m.groups(), ("0.5.0", "2026-12-07"))
 
     def test_the_readme_titles(self):
         for name in ("README.md", "README.ja.md"):
             text = (REPO / name).read_text(encoding="utf-8")
-            title = "# Sieve Probe v0.4.0"
+            title = "# Sieve Probe v0.5.0"
             self.assertIn(title, text, name)
             self.assertEqual(text.count(title), 1, name)
 
@@ -186,7 +186,7 @@ class DocsAndExamples(unittest.TestCase):
             for token in ("stability", "series", "margin", "--top",
                           "--lint", "--against", "plan", "import",
                           "merge", "--missing", "--allow-partial",
-                          "--collected-on"):
+                          "--collected-on", "coverage", "--gaps"):
                 self.assertIn(token, text, "%s: %s" % (name, token))
             for word in vocabulary:
                 self.assertIn("`%s`" % word, text, "%s: %s" % (name, word))

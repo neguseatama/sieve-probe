@@ -165,6 +165,53 @@ def ranks_and_nearest(names, distances):
     return ranks, nearest
 
 
+def room_of(result, declared_name):
+    """The allowance slack: s_obs + s_ref - distance, as an exact fraction.
+
+    Returns None when the result is too_few_samples. A negative value
+    means the distance sits outside the allowance.
+    """
+    if result["status"] == TOO_FEW:
+        return None
+    declared = next(entry for entry in result["references"]
+                    if entry["name"] == declared_name)
+    return result["s_obs"] + declared["noise"] - declared["distance"]
+
+
+def coverage(observation, reference):
+    """The unseen-answer coverage of one observation against one reference.
+
+    Common cells are the cells present in both, with no sample-count
+    filter. For each common cell, the unseen samples are the observation
+    samples whose normalized answer never appears in the reference's
+    answer set for that cell.
+    """
+    common = sorted(set(observation.cells) & set(reference.cells))
+    unseen_total = 0
+    samples_total = 0
+    per_cell = []
+    for cell in common:
+        obs_data = observation.cells[cell]
+        ref_answers = set(reference.cells[cell].counts)
+        unseen = sum(count for answer, count in obs_data.counts.items()
+                     if answer not in ref_answers)
+        samples_total += obs_data.total
+        unseen_total += unseen
+        if unseen:
+            per_cell.append({"cell": cell, "unseen": unseen,
+                             "samples": obs_data.total,
+                             "share": Fraction(unseen, obs_data.total)})
+    share = (Fraction(unseen_total, samples_total)
+             if samples_total else None)
+    return {
+        "cells": len(common),
+        "samples": samples_total,
+        "unseen_samples": unseen_total,
+        "unseen_share": share,
+        "per_cell": per_cell,
+    }
+
+
 def compare(observation, references, declared_name, min_samples, min_cells):
     """The full comparison of one observation against its references.
 

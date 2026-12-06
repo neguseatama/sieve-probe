@@ -1,3 +1,11 @@
+## [0.5.0] - 2026-12-07
+
+### Added
+
+- `coverage OBS --reference NAME=FILE [...]` counts, per reference, the observation samples whose answer never appears in the reference on the shared cells (the cells present in both, with no sample-count filter), so a large distance can be read as either a different shape or an answer the reference never shows. The output carries cell ids, sample counts and shares only; no answer string is ever printed, and the exit code is 0 unless the input is wrong.
+- `series --gaps` appends `room` (the allowance slack `s_obs + s_ref − distance`) and `room_change` (the row-to-row difference of `room`) to every row, computed from exact fractions and rounded once. A `too_few_samples` row carries `none` for both; the plain `series` output is unchanged.
+- `docs/reading.md` (English and Japanese) gains the reading of `coverage` and `--gaps`, with the example output from the shipped recordings.
+
 ## [0.4.0] - 2026-12-05
 
 ### Added
