@@ -1,11 +1,11 @@
 """The command line of sieve-probe: battery, validate, plan, import,
-merge, compare, stability and series.
+merge, compare, coverage, stability and series.
 
 Exit codes: 0 = the observation sits within the allowance with the declared
 reference nearest (compare and series: every row; import and merge: the
-file was written); 1 = any other observation result, or an import or a
-merge whose findings deny the writing; 2 = a usage error, a format error,
-or too few samples.
+file was written; coverage: always, unless the input is wrong); 1 = any
+other observation result, or an import or a merge whose findings deny the
+writing; 2 = a usage error, a format error, or too few samples.
 The output carries counts, distances, hashes and closed words only; no
 answer string is ever printed. Everything is written as UTF-8 bytes, so
 the output does not depend on the locale.
@@ -26,7 +26,7 @@ from .collect import (BAD_LINE, DUPLICATE_RESPONSE, EMPTY_ANSWER,
                       observation_document, parse_response, plan_lines,
                       split_json_lines)
 from .engine import (MEASURED, NEAREST_DECLARED, TOO_FEW, WITHIN, cell_noise,
-                     compare, margin_of, parity_noise)
+                     compare, coverage, margin_of, parity_noise, room_of)
 from .fixedmath import format6
 from .inputs import (FormatError, build_battery, build_observation,
                      load_observation, load_observation_entries, parse_json,
@@ -601,14 +601,85 @@ def command_stability(args):
     return 0 if measured else 2
 
 
+def coverage_text(results, names):
+    lines = []
+    for name, result in zip(names, results):
+        if result["cells"] == 0:
+            lines.append("reference %s: cells 0 samples none "
+                         "unseen_samples none unseen_share none" % name)
+        else:
+            lines.append("reference %s: cells %d samples %d "
+                         "unseen_samples %d unseen_share %s"
+                         % (name, result["cells"], result["samples"],
+                            result["unseen_samples"],
+                            format6(result["unseen_share"])))
+            for cell in result["per_cell"]:
+                lines.append("cell %s reference %s unseen %d of %d "
+                             "share %s"
+                             % (cell["cell"], name, cell["unseen"],
+                                cell["samples"], format6(cell["share"])))
+    return "\n".join(lines) + "\n"
+
+
+def coverage_json(results, names, inputs):
+    references = []
+    for name, result in zip(names, results):
+        if result["cells"] == 0:
+            references.append({
+                "name": name, "cells": 0, "samples": None,
+                "unseen_samples": None, "unseen_share": None,
+                "per_cell": []})
+        else:
+            references.append({
+                "name": name, "cells": result["cells"],
+                "samples": result["samples"],
+                "unseen_samples": result["unseen_samples"],
+                "unseen_share": format6(result["unseen_share"]),
+                "per_cell": [
+                    {"cell": cell["cell"], "unseen": cell["unseen"],
+                     "samples": cell["samples"],
+                     "share": format6(cell["share"])}
+                    for cell in result["per_cell"]]})
+    document = {
+        "probe_version": 1,
+        "command": "coverage",
+        "inputs": inputs,
+        "references": references,
+    }
+    return json.dumps(document, ensure_ascii=False, indent=2,
+                      sort_keys=True) + "\n"
+
+
+def command_coverage(args):
+    names, paths = parse_references(args.reference)
+    observation = load_observation(args.observation)
+    references = []
+    for name in names:
+        reference = load_observation(paths[name])
+        reference.name = name
+        references.append(reference)
+    inputs = [input_entry(args.observation, OBSERVATION_NAME, "observation")]
+    for name in names:
+        inputs.append(input_entry(paths[name], name, "reference"))
+    results = [coverage(observation, reference) for reference in references]
+    if args.format == "json":
+        emit(coverage_json(results, names, inputs))
+    else:
+        emit(coverage_text(results, names))
+    return 0
+
+
 def series_row_text(position, path, label, collected, result, margin,
-                    declared_name):
+                    declared_name, gaps=False, room=None, room_change=None):
     prefix = "row %d %s label=%s collected_on=%s" % (
         position, Path(path).name,
         label if label is not None else "-",
         collected if collected is not None else "-")
     if result["status"] == TOO_FEW:
-        return "%s status %s" % (prefix, TOO_FEW)
+        row = "%s status %s" % (prefix, TOO_FEW)
+        if gaps:
+            row += " room none room_change none"
+        return row
     declared = next(entry for entry in result["references"]
                     if entry["name"] == declared_name)
     row = ("%s common_cells %d s_obs %s distance %s s_ref %s status %s "
@@ -619,17 +690,26 @@ def series_row_text(position, path, label, collected, result, margin,
     if margin:
         row += " margin %s %s" % (format_signed(margin["value"]),
                                   margin["word"])
+    if gaps:
+        row += " room %s" % format_signed(room)
+        if room_change is None:
+            row += " room_change none"
+        else:
+            row += " room_change %s" % format_signed(room_change)
     return row
 
 
 def series_row_json(position, path, label, collected, result, margin,
-                    declared_name):
+                    declared_name, gaps=False, room=None, room_change=None):
     row = {"index": position, "file": Path(path).name,
            "label": label, "collected_on": collected}
     if result["status"] == TOO_FEW:
         row["common_cells"] = len(result["cells"])
         row["status"] = TOO_FEW
         row["nearest"] = TOO_FEW
+        if gaps:
+            row["room"] = None
+            row["room_change"] = None
         return row
     declared = next(entry for entry in result["references"]
                     if entry["name"] == declared_name)
@@ -646,6 +726,12 @@ def series_row_json(position, path, label, collected, result, margin,
             "value": format_signed(margin["value"]),
             "word": margin["word"],
         }
+    if gaps:
+        row["room"] = format_signed(room)
+        if room_change is None:
+            row["room_change"] = None
+        else:
+            row["room_change"] = format_signed(room_change)
     return row
 
 
@@ -681,16 +767,29 @@ def command_series(args):
     json_rows = []
     saw_too_few = False
     saw_other = False
+    prev_room = None
     for position, path in enumerate(args.observation, 1):
         result = compare(observations[position - 1], references,
                          args.declare, args.min_samples, args.min_cells)
         margin = (margin_of(result, args.declare)
                   if result["status"] != TOO_FEW else None)
+        room = None
+        room_change = None
+        if args.gaps:
+            room = room_of(result, args.declare)
+            if room is not None:
+                if prev_room is not None:
+                    room_change = room - prev_room
+                prev_room = room
+            else:
+                prev_room = None
         label, collected = labels[position - 1]
         text_rows.append(series_row_text(position, path, label, collected,
-                                         result, margin, args.declare))
+                                         result, margin, args.declare,
+                                         args.gaps, room, room_change))
         json_rows.append(series_row_json(position, path, label, collected,
-                                         result, margin, args.declare))
+                                         result, margin, args.declare,
+                                         args.gaps, room, room_change))
         if result["status"] == TOO_FEW:
             saw_too_few = True
         elif (result["status"] != WITHIN
@@ -777,6 +876,18 @@ def build_parser():
     series.add_argument("--min-cells", type=int, default=MIN_CELLS,
                         metavar="N")
     series.add_argument("--format", choices=["text", "json"], default="text")
+    series.add_argument("--gaps", action="store_true",
+                        help="append the allowance slack (room) and its "
+                             "row-to-row change to every row")
+    coverage_parser = commands.add_parser(
+        "coverage",
+        help="count the observation samples whose answer never appears "
+             "in each reference, on the shared cells")
+    coverage_parser.add_argument("observation", metavar="OBS")
+    coverage_parser.add_argument("--reference", action="append",
+                                 default=[], metavar="NAME=FILE")
+    coverage_parser.add_argument("--format", choices=["text", "json"],
+                                 default="text")
     plan = commands.add_parser(
         "plan",
         help="print one request line per sample, from a battery")
@@ -857,6 +968,8 @@ def main(argv=None):
             return command_merge(args)
         if args.command == "stability":
             return command_stability(args)
+        if args.command == "coverage":
+            return command_coverage(args)
         if args.command == "series":
             return command_series(args)
         return command_compare(args)
