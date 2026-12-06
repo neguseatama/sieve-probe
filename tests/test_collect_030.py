@@ -714,20 +714,20 @@ class ExistingOutputsUnchanged(unittest.TestCase):
 class VersionAndStructure(unittest.TestCase):
     """PB-T36: the version, the changelog and the structure pins."""
 
-    def test_the_version_sources_agree_on_040(self):
+    def test_the_version_sources_agree_on_050(self):
         module = (REPO / "sieve_probe" / "__init__.py").read_text("utf-8")
-        self.assertIn('__version__ = "0.4.0"', module)
+        self.assertIn('__version__ = "0.5.0"', module)
         pyproject = (REPO / "pyproject.toml").read_text("utf-8")
-        self.assertIn('version = "0.4.0"', pyproject)
+        self.assertIn('version = "0.5.0"', pyproject)
         for name in ("README.md", "README.ja.md"):
             text = (REPO / name).read_text(encoding="utf-8")
-            self.assertIn("# Sieve Probe v0.4.0", text, name)
+            self.assertIn("# Sieve Probe v0.5.0", text, name)
 
     def test_the_changelog_carries_the_new_section(self):
         changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
         section = changelog.split("\n## [", 1)[0]
-        self.assertTrue(section.startswith("## [0.4.0] - "), section[:40])
-        for needle in ("`plan`", "`import`", "docs/collecting.md"):
+        self.assertTrue(section.startswith("## [0.5.0] - "), section[:40])
+        for needle in ("`coverage`", "`--gaps`", "docs/reading.md"):
             self.assertIn(needle, section, needle)
 
     def test_the_collecting_docs_exist_in_both_languages(self):
