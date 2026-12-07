@@ -314,7 +314,7 @@ class SourceTree(unittest.TestCase):
     none of the network modules."""
 
     ALLOWED = {"argparse", "fractions", "hashlib", "importlib", "json",
-               "pathlib", "sys", "unicodedata"}
+               "pathlib", "re", "sys", "unicodedata"}
     NETWORK = {"socket", "ssl", "urllib", "http", "ftplib", "smtplib",
                "telnetlib", "xmlrpc", "asyncio"}
 

@@ -706,28 +706,31 @@ class ExistingOutputsUnchanged(unittest.TestCase):
         words = set(collect.IMPORT_FINDING_WORDS)
         for name in ("docs/collecting.md", "docs/collecting.ja.md"):
             text = (REPO / name).read_text(encoding="utf-8")
-            found = set(re.findall(r"`((?:missing|duplicate|unknown|prompt|"
-                                   r"empty|bad)_[a-z_]+)`", text))
+            found = set(re.findall(
+                r"`(bad_line|id_unparsable|answer_missing|"
+                r"answer_not_text|missing_response|duplicate_response|"
+                r"unknown_cell|prompt_mismatch|empty_answer)`", text))
             self.assertEqual(found, words, name)
 
 
 class VersionAndStructure(unittest.TestCase):
     """PB-T36: the version, the changelog and the structure pins."""
 
-    def test_the_version_sources_agree_on_050(self):
+    def test_the_version_sources_agree_on_060(self):
         module = (REPO / "sieve_probe" / "__init__.py").read_text("utf-8")
-        self.assertIn('__version__ = "0.5.0"', module)
+        self.assertIn('__version__ = "0.6.0"', module)
         pyproject = (REPO / "pyproject.toml").read_text("utf-8")
-        self.assertIn('version = "0.5.0"', pyproject)
+        self.assertIn('version = "0.6.0"', pyproject)
         for name in ("README.md", "README.ja.md"):
             text = (REPO / name).read_text(encoding="utf-8")
-            self.assertIn("# Sieve Probe v0.5.0", text, name)
+            self.assertIn("# Sieve Probe v0.6.0", text, name)
 
     def test_the_changelog_carries_the_new_section(self):
         changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
         section = changelog.split("\n## [", 1)[0]
-        self.assertTrue(section.startswith("## [0.5.0] - "), section[:40])
-        for needle in ("`coverage`", "`--gaps`", "docs/reading.md"):
+        self.assertTrue(section.startswith("## [0.6.0] - "), section[:40])
+        for needle in ("`plan --id-template TEMPLATE`", "`import`",
+                       "docs/collecting.md"):
             self.assertIn(needle, section, needle)
 
     def test_the_collecting_docs_exist_in_both_languages(self):
@@ -742,7 +745,7 @@ class VersionAndStructure(unittest.TestCase):
     def test_the_package_stays_inside_the_standard_library(self):
         import ast
         allowed = {"argparse", "fractions", "hashlib", "importlib", "json",
-                   "pathlib", "sys", "unicodedata"}
+                   "pathlib", "re", "sys", "unicodedata"}
         network = {"socket", "ssl", "urllib", "http", "ftplib", "smtplib",
                    "telnetlib", "xmlrpc", "asyncio"}
         imported = set()
@@ -765,7 +768,7 @@ class VersionAndStructure(unittest.TestCase):
     def test_the_module_file_is_part_of_the_package(self):
         self.assertTrue((REPO / "sieve_probe" / "collect.py").is_file())
         from sieve_probe.collect import IMPORT_FINDING_WORDS  # noqa: F401
-        self.assertEqual(len(IMPORT_FINDING_WORDS), 6)
+        self.assertEqual(len(IMPORT_FINDING_WORDS), 9)
 
 
 if __name__ == "__main__":

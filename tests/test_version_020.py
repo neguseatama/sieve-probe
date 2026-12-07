@@ -58,7 +58,8 @@ USAGE_WORDS = {
     cli.INVALID_REFERENCE_SPEC, cli.DECLARED_NOT_IN_REFERENCES,
     cli.INVALID_THRESHOLD, cli.LINT_NEEDS_BATTERY,
     cli.AGAINST_NEEDS_OBSERVATION, cli.SAMPLE_OUT_OF_RANGE,
-    cli.OUTPUT_EXISTS,
+    cli.BAD_TEMPLATE, cli.BAD_PATH, cli.ID_TEMPLATE_REQUIRED,
+    cli.ID_FIELD_REQUIRED, cli.OUTPUT_EXISTS,
 }
 FINDING_WORDS = {
     checks.DUPLICATE_PROMPT, checks.SIMILAR_PROMPT,
@@ -75,7 +76,7 @@ class Version020(unittest.TestCase):
     PYPROJECT = (REPO / "pyproject.toml").read_text(encoding="utf-8")
 
     def test_the_module_version(self):
-        self.assertEqual(sieve_probe.__version__, "0.5.0")
+        self.assertEqual(sieve_probe.__version__, "0.6.0")
 
     def test_pyproject_version(self):
         m = re.search(r'(?m)^version = "([^"]+)"', self.PYPROJECT)
@@ -85,12 +86,12 @@ class Version020(unittest.TestCase):
         changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
         m = re.search(r"(?m)^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$",
                       changelog)
-        self.assertEqual(m.groups(), ("0.5.0", "2026-12-07"))
+        self.assertEqual(m.groups(), ("0.6.0", "2026-12-07"))
 
     def test_the_readme_titles(self):
         for name in ("README.md", "README.ja.md"):
             text = (REPO / name).read_text(encoding="utf-8")
-            title = "# Sieve Probe v0.5.0"
+            title = "# Sieve Probe v0.6.0"
             self.assertIn(title, text, name)
             self.assertEqual(text.count(title), 1, name)
 
@@ -186,7 +187,8 @@ class DocsAndExamples(unittest.TestCase):
             for token in ("stability", "series", "margin", "--top",
                           "--lint", "--against", "plan", "import",
                           "merge", "--missing", "--allow-partial",
-                          "--collected-on", "coverage", "--gaps"):
+                          "--collected-on", "coverage", "--gaps",
+                          "--id-template", "--id-field", "--answer-path"):
                 self.assertIn(token, text, "%s: %s" % (name, token))
             for word in vocabulary:
                 self.assertIn("`%s`" % word, text, "%s: %s" % (name, word))
