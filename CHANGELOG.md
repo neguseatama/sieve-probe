@@ -1,3 +1,11 @@
+## [0.6.0] - 2026-12-07
+
+### Added
+
+- `plan --id-template TEMPLATE` adds an `id` column to each request line, derived from `{cell}` and `{sample}`, so a collection can carry the cell and the sample back in its own id form. Without `--id-template`, the output of `plan` is unchanged.
+- `import --id-field NAME --id-template TEMPLATE --answer-path PATH` reads a wrapped response file: the cell and the sample come from the id field via the template, and the answer comes from a dotted path into each line. The plain `import` output is unchanged. Three new findings (`id_unparsable`, `answer_missing`, `answer_not_text`) and four new usage words (`bad_template`, `bad_path`, `id_template_required`, `id_field_required`) keep the closed-vocabulary shape; `--allow-partial` still forgives only `missing_response`.
+- `docs/collecting.md` (English and Japanese) gains the section on importing a collection in its own shape, with the shipped `examples/responses_wrapped.jsonl` as the worked example.
+
 ## [0.5.0] - 2026-12-07
 
 ### Added

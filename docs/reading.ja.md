@@ -1,6 +1,6 @@
 # マージンと上位のセルの読み方
 
-以下は Sieve Probe 0.5.0 の読み方の規則です。`compare` の `margin` の行と
+以下は Sieve Probe 0.6.0 の読み方の規則です。`compare` の `margin` の行と
 上位のセルが何を言っているか、`stability` と `series` がどの数を足すか、
 `coverage` コマンドと `series` の `--gaps` が何を足すか。出力例は同梱の
 `examples/` の記録からのもので、数はすべて厳密な分数で計算され、出力の直前
