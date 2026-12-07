@@ -5,14 +5,18 @@ merge of the pieces.
 `import` turns the collected responses back into an observation file;
 `plan --missing` prints the requests a partial recording lacks and
 `merge` joins the pieces into one file. The line formats are the whole
-contract: a request carries `cell`, `prompt` and `sample`; a response
-carries `cell`, `sample` and `answer`, plus the optional `prompt` echo
-that lets the import detect a collection that used another battery. No
+contract: a request carries `cell`, `prompt` and `sample` (and an
+optional `id` derived from `--id-template`); a response carries `cell`,
+`sample` and `answer`, plus the optional `prompt` echo that lets the
+import detect a collection that used another battery — or, with
+`--id-field` and `--answer-path`, the cell and the sample come from an
+id field and the answer from a dotted path into the JSON object. No
 collection happens here: the answers arrive through the user's own
 means, and no command ever prints one.
 """
 
 import json
+import re
 
 from .normalize import normalize_answer
 
@@ -25,8 +29,12 @@ UNKNOWN_CELL = "unknown_cell"
 PROMPT_MISMATCH = "prompt_mismatch"
 EMPTY_ANSWER = "empty_answer"
 BAD_LINE = "bad_line"
+ID_UNPARSABLE = "id_unparsable"
+ANSWER_MISSING = "answer_missing"
+ANSWER_NOT_TEXT = "answer_not_text"
 
-IMPORT_FINDING_WORDS = (BAD_LINE, UNKNOWN_CELL, DUPLICATE_RESPONSE,
+IMPORT_FINDING_WORDS = (BAD_LINE, ID_UNPARSABLE, ANSWER_MISSING,
+                        ANSWER_NOT_TEXT, UNKNOWN_CELL, DUPLICATE_RESPONSE,
                         PROMPT_MISMATCH, EMPTY_ANSWER, MISSING_RESPONSE)
 
 # the closed merge finding words, in the fixed output order: the slots
@@ -39,35 +47,144 @@ MERGE_FINDING_WORDS = (OVERLAPPING_SAMPLE, MISSING_RESPONSE)
 RESPONSE_REQUIRED_KEYS = frozenset(["cell", "sample", "answer"])
 RESPONSE_ALLOWED_KEYS = frozenset(["cell", "sample", "answer", "prompt"])
 
+PLACEHOLDER_CELL = "{cell}"
+PLACEHOLDER_SAMPLE = "{sample}"
 
-def request_line(cell_id, prompt, index):
+
+def request_line(cell_id, prompt, index, id_value=None):
     """One request line: the keys in ascending order, compact separators,
-    a UTF-8 line break at the end."""
-    line = json.dumps({"cell": cell_id, "prompt": prompt, "sample": index},
-                      ensure_ascii=False, separators=(",", ":"),
+    a UTF-8 line break at the end. When `id_value` is given, the line
+    carries an `id` column between `cell` and `prompt`."""
+    document = {"cell": cell_id, "prompt": prompt, "sample": index}
+    if id_value is not None:
+        document["id"] = id_value
+    line = json.dumps(document, ensure_ascii=False, separators=(",", ":"),
                       sort_keys=True)
     return line + "\n"
 
 
-def plan_lines(cells, samples, order):
+def render_id(template, cell_id, index):
+    """The id string of one (cell, sample) pair from the template."""
+    return template.replace(PLACEHOLDER_CELL, cell_id).replace(
+        PLACEHOLDER_SAMPLE, str(index))
+
+
+def template_is_valid(template):
+    """True when the template carries {cell} and {sample} once each,
+    separated by at least one character, and no other placeholders."""
+    if (template.count(PLACEHOLDER_CELL) != 1
+            or template.count(PLACEHOLDER_SAMPLE) != 1):
+        return False
+    cpos = template.index(PLACEHOLDER_CELL)
+    spos = template.index(PLACEHOLDER_SAMPLE)
+    if cpos < spos:
+        gap = template[cpos + len(PLACEHOLDER_CELL):spos]
+    else:
+        gap = template[spos + len(PLACEHOLDER_SAMPLE):cpos]
+    if not gap:
+        return False
+    # no other {…} placeholders
+    stripped = template.replace(PLACEHOLDER_CELL, "").replace(
+        PLACEHOLDER_SAMPLE, "")
+    return "{" not in stripped and "}" not in stripped
+
+
+def compile_id_template(template):
+    """A compiled matcher: (id_string) -> (cell, sample) or None.
+
+    The cell captures everything up to the separator, the sample captures
+    one or more digits with no leading zero and no sign.
+    """
+    cpos = template.index(PLACEHOLDER_CELL)
+    spos = template.index(PLACEHOLDER_SAMPLE)
+    if cpos < spos:
+        pre = template[:cpos]
+        gap = template[cpos + len(PLACEHOLDER_CELL):spos]
+        post = template[spos + len(PLACEHOLDER_SAMPLE):]
+        cell_group, sample_group = 1, 2
+    else:
+        pre = template[:spos]
+        gap = template[spos + len(PLACEHOLDER_SAMPLE):cpos]
+        post = template[cpos + len(PLACEHOLDER_CELL):]
+        cell_group, sample_group = 2, 1
+    pattern = (re.escape(pre) + "(.+)" + re.escape(gap) + "(0|[1-9][0-9]*)"
+               + re.escape(post))
+    regex = re.compile(pattern)
+
+    def parse(id_string):
+        match = regex.fullmatch(id_string)
+        if match is None:
+            return None
+        cell = match.group(cell_group)
+        sample_text = match.group(sample_group)
+        return cell, int(sample_text)
+    return parse
+
+
+def parse_path(path):
+    """A dotted path into a JSON value, as a list of keys (str) and
+    indices (nonnegative int). Returns None when the path is malformed:
+    an empty piece, a leading dot, a trailing dot, or a negative index."""
+    if not path:
+        return None
+    parts = []
+    for piece in path.split("."):
+        if piece == "":
+            return None
+        if piece.isdigit():
+            parts.append(int(piece))
+        elif piece.startswith("-") and piece[1:].isdigit():
+            return None
+        else:
+            parts.append(piece)
+    return parts
+
+
+def extract_answer(value, parts):
+    """Walk `parts` into `value`. Returns (answer, None) on success,
+    (None, 'missing') when a key or index is absent, and
+    (None, 'not_text') when the leaf is not a string."""
+    for piece in parts:
+        if isinstance(value, list):
+            if not isinstance(piece, int) or piece < 0 \
+                    or piece >= len(value):
+                return None, ANSWER_MISSING
+            value = value[piece]
+        elif isinstance(value, dict):
+            if piece not in value:
+                return None, ANSWER_MISSING
+            value = value[piece]
+        else:
+            return None, ANSWER_MISSING
+    if not isinstance(value, str):
+        return None, ANSWER_NOT_TEXT
+    return value, None
+
+
+def plan_lines(cells, samples, order, id_template=None):
     """The request lines, cell by cell or round by round.
 
     The cell order asks every sample of one cell before the next cell; the
     round order asks sample `index` of every cell before sample
     `index + 1`, which spreads effects that grow with time evenly over the
-    cells. Neither order uses a random source.
+    cells. Neither order uses a random source. When `id_template` is
+    given, each line carries an `id` column derived from it.
     """
     if order == "round":
         for index in range(samples):
             for cell_id, prompt in cells:
-                yield request_line(cell_id, prompt, index)
+                yield request_line(cell_id, prompt, index,
+                                   render_id(id_template, cell_id, index)
+                                   if id_template else None)
     else:
         for cell_id, prompt in cells:
             for index in range(samples):
-                yield request_line(cell_id, prompt, index)
+                yield request_line(cell_id, prompt, index,
+                                   render_id(id_template, cell_id, index)
+                                   if id_template else None)
 
 
-def missing_plan_lines(cells, samples, present, order):
+def missing_plan_lines(cells, samples, present, order, id_template=None):
     """The request lines of the samples a partial recording lacks.
 
     `cells` is the battery in ascending id order, `present` is the set
@@ -81,12 +198,18 @@ def missing_plan_lines(cells, samples, present, order):
         for index in range(samples):
             for cell_id, prompt in cells:
                 if (cell_id, index) not in present:
-                    yield request_line(cell_id, prompt, index)
+                    yield request_line(cell_id, prompt, index,
+                                       render_id(id_template, cell_id,
+                                                 index)
+                                       if id_template else None)
     else:
         for cell_id, prompt in cells:
             for index in range(samples):
                 if (cell_id, index) not in present:
-                    yield request_line(cell_id, prompt, index)
+                    yield request_line(cell_id, prompt, index,
+                                       render_id(id_template, cell_id,
+                                                 index)
+                                       if id_template else None)
 
 
 def split_json_lines(raw):
