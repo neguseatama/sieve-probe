@@ -24,7 +24,7 @@ file formats and the checks between them.
 
 ```
 sieve-probe plan BATTERY --samples N [--missing PARTIAL]
-  [--order cell|round] [-o FILE]
+  [--order cell|round] [--id-template TEMPLATE] [-o FILE]
 ```
 
 - `BATTERY` is the bundled name `public-1` or a battery file (the same
@@ -35,6 +35,8 @@ sieve-probe plan BATTERY --samples N [--missing PARTIAL]
 - Every request line is one JSON object with the keys `cell`, `prompt`
   and `sample` in ascending order, compact separators and no ASCII
   escaping. `sample` starts at 0. The output is UTF-8 with line feeds.
+  With `--id-template`, each line carries an `id` column between `cell`
+  and `prompt`.
 - `--order cell` (the default) asks every sample of one cell before the
   next cell. `--order round` asks sample 0 of every cell first, then
   sample 1 of every cell, and so on. Choose `round` when the answers
@@ -97,6 +99,7 @@ Your collection writes one response line per request, in any order:
 ```
 sieve-probe import RESPONSES --battery BATTERY --label LABEL
   --collected-on YYYY-MM-DD -o OUT [--samples N] [--allow-partial]
+  [--id-field NAME --id-template TEMPLATE] [--answer-path PATH]
 ```
 
 - `RESPONSES` is the JSON Lines file of the response lines; `BATTERY` is
@@ -119,6 +122,9 @@ sieve-probe import RESPONSES --battery BATTERY --label LABEL
 | Word | Printed as | Meaning |
 |---|---|---|
 | `bad_line` | `bad_line 3` | the line at that number is not a response line: not JSON, not an object, wrong keys, wrong types, or a `sample` outside the declared range |
+| `id_unparsable` | `id_unparsable 3` | the id field is absent, not a string, or does not match the template |
+| `answer_missing` | `answer_missing 3` | the answer path points at a key or index that is not there |
+| `answer_not_text` | `answer_not_text 3` | the answer path points at a value that is not a string |
 | `unknown_cell` | `unknown_cell p13` | the cell is not in the battery |
 | `duplicate_response` | `duplicate_response p05 0` | the same (cell, sample) arrived twice |
 | `prompt_mismatch` | `prompt_mismatch p01 7` | the echoed prompt differs from the battery text |
@@ -323,3 +329,55 @@ change points, and they carry no collection code — the calls to your
 endpoint stay in your own scripts. `merge` compares no distributions and
 fills no answer in: it joins the samples the inputs carry and reports
 what is shared or missing.
+
+## Importing a collection in its own shape
+
+A collection often comes back in its own shape: the answers sit nested
+deep inside the JSON object the collection tool wrote, and the cell and
+the sample are not in the `cell`/`sample` keys but in an id of the
+collector's own form. `plan --id-template` adds an `id` column to each
+request line so the collection can carry it back, and `import --id-field`
+with `--id-template` reads the cell and the sample back from that id,
+while `--answer-path` reads the answer from a dotted path into each line.
+
+The template carries `{cell}` and `{sample}` once each, separated by at
+least one character; any other shape is refused with `bad_template`. The
+path is a dotted list of object keys and array indices (for example
+`a.b.0.c`); an empty piece, a leading or trailing dot, or a negative
+index is refused with `bad_path`.
+
+The shipped `examples/responses_wrapped.jsonl` is the small collection
+of `examples/responses.jsonl` wrapped into a nested shape: each line
+carries `{"id":"C:S","reply":{"first":A}}`. With an id template of
+`{cell}:{sample}` and an answer path of `reply.first`, the import reads
+the cell and the sample from the id and the answer from the nested
+object. The first request line of `plan --id-template "{cell}:{sample}"`
+carries the id column between `cell` and `prompt`:
+
+```text
+{"cell":"p01","id":"p01:0","prompt":"Pick a whole number between 1 and 10. Answer with one word only.","sample":0}
+```
+
+```sh
+python3 -m sieve_probe import examples/responses_wrapped.jsonl \
+  --battery public-1 --label O --collected-on 2026-12-01 \
+  --id-field id --id-template "{cell}:{sample}" \
+  --answer-path reply.first -o wrapped.json
+```
+
+```text
+imported: 12 cells, 36 samples (wrapped.json)
+```
+
+The written file is byte-identical to the one the plain import of
+`examples/responses.jsonl` produces: the cell and the sample come from
+the id, the answer comes from the path, and the rest of the line is
+ignored. The order of the lines does not matter.
+
+When the id cannot be parsed (the field is absent, not a string, or does
+not match the template), the line is reported as `id_unparsable` with its
+line number; when the answer path points at a missing key or index,
+`answer_missing`; when it points at a value that is not a string,
+`answer_not_text`. Each is reported once per line, before any other
+finding of that line, and `--allow-partial` does not forgive them — only
+`missing_response` is forgiven, as in the plain import.

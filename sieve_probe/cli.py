@@ -20,11 +20,13 @@ from pathlib import Path
 
 from . import __version__
 from .checks import against_findings, lint_battery
-from .collect import (BAD_LINE, DUPLICATE_RESPONSE, EMPTY_ANSWER,
+from .collect import (ANSWER_MISSING, ANSWER_NOT_TEXT, BAD_LINE,
+                      DUPLICATE_RESPONSE, EMPTY_ANSWER, ID_UNPARSABLE,
                       MISSING_RESPONSE, OVERLAPPING_SAMPLE, PROMPT_MISMATCH,
-                      UNKNOWN_CELL, is_importable, missing_plan_lines,
-                      observation_document, parse_response, plan_lines,
-                      split_json_lines)
+                      UNKNOWN_CELL, compile_id_template, extract_answer,
+                      is_importable, missing_plan_lines, observation_document,
+                      parse_path, parse_response, plan_lines,
+                      render_id, split_json_lines, template_is_valid)
 from .engine import (MEASURED, NEAREST_DECLARED, TOO_FEW, WITHIN, cell_noise,
                      compare, coverage, margin_of, parity_noise, room_of)
 from .fixedmath import format6
@@ -49,6 +51,10 @@ LINT_NEEDS_BATTERY = "lint_needs_battery"
 AGAINST_NEEDS_OBSERVATION = "against_needs_observation"
 OUTPUT_EXISTS = "output_exists"
 SAMPLE_OUT_OF_RANGE = "sample_out_of_range"
+BAD_TEMPLATE = "bad_template"
+BAD_PATH = "bad_path"
+ID_TEMPLATE_REQUIRED = "id_template_required"
+ID_FIELD_REQUIRED = "id_field_required"
 
 
 class UsageError(Exception):
@@ -146,15 +152,18 @@ def open_new_output(path):
 
 
 def command_plan(args):
-    # the usage checks come first: the count, then the output target
+    # the usage checks come first: the count, the template, the output
     if args.samples < 1:
         raise UsageError(INVALID_THRESHOLD)
+    id_template = args.id_template
+    if id_template is not None and not template_is_valid(id_template):
+        raise UsageError(BAD_TEMPLATE)
     if args.output is not None and Path(args.output).exists():
         raise UsageError(OUTPUT_EXISTS)
     cells, _entry = load_battery(args.battery)
     ordered = sorted(cells, key=lambda entry: entry[0])
     if args.missing is None:
-        lines = plan_lines(ordered, args.samples, args.order)
+        lines = plan_lines(ordered, args.samples, args.order, id_template)
     else:
         present = set()
         for cell, index, _answer in load_observation_entries(args.missing):
@@ -165,7 +174,7 @@ def command_plan(args):
         if any(index >= args.samples for _cell, index in present):
             raise UsageError(SAMPLE_OUT_OF_RANGE)
         lines = missing_plan_lines(ordered, args.samples, present,
-                                   args.order)
+                                   args.order, id_template)
     if args.output is None:
         for line in lines:
             emit(line)
@@ -177,31 +186,95 @@ def command_plan(args):
 
 
 def command_import(args):
-    # the usage checks come first: the count, the date, the output target
+    # the usage checks come first: the count, the date, the output target,
+    # and the shape of the new options
     if args.samples is not None and args.samples < 1:
         raise UsageError(INVALID_THRESHOLD)
     if not is_collected_on(args.collected_on):
         raise UsageError(INVALID_THRESHOLD)
     if Path(args.output).exists():
         raise UsageError(OUTPUT_EXISTS)
+    id_field = args.id_field
+    id_template = args.id_template
+    answer_path = args.answer_path
+    if id_field is not None and id_template is None:
+        raise UsageError(ID_TEMPLATE_REQUIRED)
+    if id_template is not None and id_field is None:
+        raise UsageError(ID_FIELD_REQUIRED)
+    if id_template is not None and not template_is_valid(id_template):
+        raise UsageError(BAD_TEMPLATE)
+    path_parts = None
+    if answer_path is not None:
+        path_parts = parse_path(answer_path)
+        if path_parts is None:
+            raise UsageError(BAD_PATH)
+    id_parser = compile_id_template(id_template) if id_template else None
     cells, _entry = load_battery(args.battery)
     battery_ids = set(cell_id for cell_id, _prompt in cells)
     prompts = dict(cells)
     raw = read_bytes(args.responses)
     entries = []
     bad = []
+    id_unparsable = []
+    answer_missing_lines = []
+    answer_not_text_lines = []
     for number, line in split_json_lines(raw):
         if line is None:
             bad.append(number)
             continue
-        record = parse_response(line)
-        if record is None:
+        try:
+            value = json.loads(line)
+        except ValueError:
             bad.append(number)
-        elif args.samples is not None and record[1] >= args.samples:
-            # the sample number is outside the declared range
-            bad.append(number)
+            continue
+        if id_parser is not None:
+            # the id field carries the cell and the sample
+            if not isinstance(value, dict) or id_field not in value:
+                id_unparsable.append(number)
+                continue
+            id_value = value[id_field]
+            if not isinstance(id_value, str):
+                id_unparsable.append(number)
+                continue
+            parsed = id_parser(id_value)
+            if parsed is None:
+                id_unparsable.append(number)
+                continue
+            cell, sample = parsed
+            prompt = None
+            if answer_path is not None:
+                answer, status = extract_answer(value, path_parts)
+                if status == ANSWER_MISSING:
+                    answer_missing_lines.append(number)
+                    continue
+                if status == ANSWER_NOT_TEXT:
+                    answer_not_text_lines.append(number)
+                    continue
+            else:
+                if not isinstance(value, dict) or "answer" not in value:
+                    bad.append(number)
+                    continue
+                answer = value["answer"]
+                if not isinstance(answer, str):
+                    bad.append(number)
+                    continue
+                prompt = value.get("prompt")
+                if prompt is not None and not isinstance(prompt, str):
+                    bad.append(number)
+                    continue
+            if args.samples is not None and sample >= args.samples:
+                bad.append(number)
+                continue
+            record = (cell, sample, answer, prompt)
         else:
-            entries.append((number, record))
+            record = parse_response(line)
+            if record is None:
+                bad.append(number)
+                continue
+            if args.samples is not None and record[1] >= args.samples:
+                bad.append(number)
+                continue
+        entries.append((number, record))
     if args.samples is not None:
         expected = args.samples
     else:
@@ -241,6 +314,12 @@ def command_import(args):
     def finding_lines():
         for number in sorted(bad):
             yield "%s %d\n" % (BAD_LINE, number)
+        for number in sorted(id_unparsable):
+            yield "%s %d\n" % (ID_UNPARSABLE, number)
+        for number in sorted(answer_missing_lines):
+            yield "%s %d\n" % (ANSWER_MISSING, number)
+        for number in sorted(answer_not_text_lines):
+            yield "%s %d\n" % (ANSWER_NOT_TEXT, number)
         for cell in sorted(unknown):
             yield "%s %s\n" % (UNKNOWN_CELL, cell)
         for cell, sample in sorted(duplicates):
@@ -250,7 +329,9 @@ def command_import(args):
         for cell, sample in sorted(empties):
             yield "%s %s %d\n" % (EMPTY_ANSWER, cell, sample)
 
-    blocking = bool(bad or unknown or duplicates or mismatched or empties)
+    blocking = bool(bad or id_unparsable or answer_missing_lines
+                    or answer_not_text_lines or unknown or duplicates
+                    or mismatched or empties)
     missing_found = any((cell, index) not in seen
                         for cell in battery_ids
                         for index in range(expected))
@@ -902,6 +983,9 @@ def build_parser():
                       help="print only the request lines a partial "
                            "recording lacks (an observation file that "
                            "may carry gaps)")
+    plan.add_argument("--id-template", default=None, metavar="TEMPLATE",
+                      help="add an id column to each request line, "
+                           "derived from {cell} and {sample}")
     plan.add_argument("-o", "--output", default=None, metavar="FILE",
                       help="write the lines to a new file instead of the "
                            "standard output")
@@ -930,6 +1014,17 @@ def build_parser():
                                dest="allow_partial",
                                help="write the file when responses are only "
                                     "missing, never when any is wrong")
+    import_parser.add_argument("--id-field", default=None, metavar="NAME",
+                               help="read the cell and the sample from "
+                                    "this field, via --id-template")
+    import_parser.add_argument("--id-template", default=None,
+                               metavar="TEMPLATE",
+                               help="the template that turns the id field "
+                                    "back into {cell} and {sample}")
+    import_parser.add_argument("--answer-path", default=None,
+                               metavar="PATH",
+                               help="a dotted path to the answer string "
+                                    "inside each response line")
     merge_parser = commands.add_parser(
         "merge",
         help="join the pieces of a collection into one observation file")

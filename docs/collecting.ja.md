@@ -23,7 +23,7 @@ plan  →  requests.jsonl  →  利用者の収集  →  responses.jsonl  →  i
 
 ```
 sieve-probe plan BATTERY --samples N [--missing PARTIAL]
-  [--order cell|round] [-o FILE]
+  [--order cell|round] [--id-template TEMPLATE] [-o FILE]
 ```
 
 - `BATTERY` は同梱の名前 `public-1` か、問題集のファイル（`validate` が
@@ -33,7 +33,8 @@ sieve-probe plan BATTERY --samples N [--missing PARTIAL]
   `invalid_threshold` で拒まれます。
 - 依頼の行は、`cell`・`prompt`・`sample` の 3 つの鍵を昇順に並べた 1 つの
   JSON 物体です。区切りは詰め、ASCII への退避はしません。`sample` は
-  0 始まりです。出力は UTF-8 で、改行は LF です。
+  0 始まりです。出力は UTF-8 で、改行は LF です。`--id-template` を付けると、
+  `cell` と `prompt` の間に `id` の欄が増えます。
 - `--order cell`（既定）は、1 セル分の全標本を先に送ってから次のセルに
   移ります。`--order round` は、まず全セルの sample 0、次に全セルの
   sample 1、という順です。収集中に回答がゆっくり動くおそれがあるときは
@@ -91,6 +92,7 @@ sieve-probe plan BATTERY --samples N [--missing PARTIAL]
 ```
 sieve-probe import RESPONSES --battery BATTERY --label LABEL
   --collected-on YYYY-MM-DD -o OUT [--samples N] [--allow-partial]
+  [--id-field NAME --id-template TEMPLATE] [--answer-path PATH]
 ```
 
 - `RESPONSES` は回答の行の JSON Lines ファイル、`BATTERY` は `public-1`
@@ -111,6 +113,9 @@ sieve-probe import RESPONSES --battery BATTERY --label LABEL
 | 語 | 出る形 | 意味 |
 |---|---|---|
 | `bad_line` | `bad_line 3` | その番号の行が回答の行でない: JSON で読めない、物体でない、鍵が違う、型が違う、`sample` が宣言した範囲の外 |
+| `id_unparsable` | `id_unparsable 3` | ID の欄が無い、文字列でない、テンプレートで分解できない |
+| `answer_missing` | `answer_missing 3` | 回答のパスの先の鍵や添字が無い |
+| `answer_not_text` | `answer_not_text 3` | 回答のパスの先が文字列でない |
 | `unknown_cell` | `unknown_cell p13` | 問題集に無いセル |
 | `duplicate_response` | `duplicate_response p05 0` | 同じ (cell, sample) が 2 回来た |
 | `prompt_mismatch` | `prompt_mismatch p01 7` | 写しの文面が問題集と違う |
@@ -308,3 +313,49 @@ format_ok: observation (12 cells, 36 samples)
 者自身のスクリプトの中にあります。`merge` は分布を比べず、回答を埋めま
 せん。入力が運ぶ標本を繋げて、共有されたものと欠けているものを報告する
 だけです。
+
+## 手元の収集ファイルをそのまま取り込む
+
+収集は、収集道具の独自の形で戻ってきます。回答は JSON 物体の深い入れ子に
+あり、セルと sample は `cell`/`sample` の鍵ではなく、収集側の独自の形の
+ID に入っています。`plan --id-template` が依頼の各行に `id` の欄を足して
+収集に持ち帰らせ、`import --id-field` と `--id-template` がその ID から
+セルと sample を読み戻し、`--answer-path` が回答を入れ子の中から読みます。
+
+テンプレートは `{cell}` と `{sample}` をそれぞれ 1 つずつ持ち、間に 1 文字
+以上の区切りを置きます。それ以外の形は `bad_template` で拒まれます。パスは
+オブジェクトの鍵と配列の添字を `.` で並べたもの（例: `a.b.0.c`）で、空の
+要素・先頭や末尾の `.`・負の添字は `bad_path` で拒まれます。
+
+同梱の `examples/responses_wrapped.jsonl` は、`examples/responses.jsonl`
+を入れ子の形にした小さな収集です。各行は
+`{"id":"C:S","reply":{"first":A}}` を運びます。テンプレートを
+`{cell}:{sample}`、パスを `reply.first` にすれば、ID からセルと sample を、
+入れ子から回答を読めます。`plan --id-template "{cell}:{sample}"` の最初の
+依頼の行は、`cell` と `prompt` の間に `id` の欄を運びます:
+
+```text
+{"cell":"p01","id":"p01:0","prompt":"Pick a whole number between 1 and 10. Answer with one word only.","sample":0}
+```
+
+```sh
+python3 -m sieve_probe import examples/responses_wrapped.jsonl \
+  --battery public-1 --label O --collected-on 2026-12-01 \
+  --id-field id --id-template "{cell}:{sample}" \
+  --answer-path reply.first -o wrapped.json
+```
+
+```text
+imported: 12 cells, 36 samples (wrapped.json)
+```
+
+書かれるファイルは、`examples/responses.jsonl` を通常の `import` で取り込んだ
+ものとバイト単位で同じです。セルと sample は ID から、回答はパスから来て、
+行の残りは無視されます。行の順は問いません。
+
+ID が分解できないとき（欄が無い・文字列でない・テンプレートに合わない）は
+`id_unparsable` が行番号つきで出ます。回答のパスの先が無いときは
+`answer_missing`、文字列でないときは `answer_not_text` です。いずれも
+1 行につき最初の 1 つだけを出し、その行の他の指摘より先です。
+`--allow-partial` はこれらを許しません。許すのは従来どおり
+`missing_response` だけです。

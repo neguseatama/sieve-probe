@@ -1,4 +1,4 @@
-# Sieve Probe v0.5.0
+# Sieve Probe v0.6.0
 
 English | [日本語](https://github.com/neguseatama/sieve-probe/blob/main/README.ja.md)
 
@@ -21,7 +21,7 @@ The tool collects nothing: no network access, no keys, no dependencies beyond th
    --collected-on YYYY-MM-DD -o observation.json`.
 5. Compare and read: `sieve-probe compare OBS --reference NAME=FILE
    --declare NAME`. The distances, the noise values, the ranks, the margin
-   and the status words carry the same meaning as before. Two more numbers help read the distance: `coverage` counts the observation answers a reference never shows, and `series --gaps` tracks the allowance slack from recording to recording.
+   and the status words carry the same meaning as before. Two more numbers help read the distance: `coverage` counts the observation answers a reference never shows, and `series --gaps` tracks the allowance slack from recording to recording. A collection that comes back in its own shape — answers nested deep, ids in their own form — can be imported as is, with the cell and the sample read back from an id field and the answer read from a dotted path.
 
 ## The collection, as two files
 
@@ -82,19 +82,23 @@ like any other observation, as the examples below show.
   so answers can be collected against it. The battery is a starting point,
   not a claimed-best set; new questions arrive with a version bump.
 - `sieve-probe plan BATTERY --samples N [--missing PARTIAL]
-  [--order cell|round] [-o FILE]` — print one request line per sample of
-  the battery (JSON Lines: `cell`, `prompt`, `sample`). `--order cell`
-  goes cell by cell, `--order round` spreads the samples of a moment over
-  the cells. With `--missing PARTIAL` only the lines a partial recording
-  lacks are printed. With `-o` the lines go to a new file; an existing
-  file is refused (`output_exists`).
+  [--order cell|round] [--id-template TEMPLATE] [-o FILE]` — print one
+  request line per sample of the battery (JSON Lines: `cell`, `prompt`,
+  `sample`; with `--id-template`, an `id` column between `cell` and
+  `prompt`). `--order cell` goes cell by cell, `--order round` spreads
+  the samples of a moment over the cells. With `--missing PARTIAL` only
+  the lines a partial recording lacks are printed. With `-o` the lines
+  go to a new file; an existing file is refused (`output_exists`).
 - `sieve-probe import RESPONSES --battery BATTERY --label LABEL
-  --collected-on YYYY-MM-DD -o OUT [--samples N] [--allow-partial]` —
+  --collected-on YYYY-MM-DD -o OUT [--samples N] [--allow-partial]
+  [--id-field NAME --id-template TEMPLATE] [--answer-path PATH]` —
   check the collected response lines against the battery and write the
-  observation file. The findings are six closed words (`bad_line`,
-  `unknown_cell`, `duplicate_response`, `prompt_mismatch`, `empty_answer`,
-  `missing_response`); with any finding nothing is written, with
-  `--allow-partial` only missing responses are forgiven.
+  observation file. The findings are closed words (`bad_line`,
+  `unknown_cell`, `duplicate_response`, `prompt_mismatch`,
+  `empty_answer`, `missing_response`, and, with the id and path
+  options, `id_unparsable`, `answer_missing`, `answer_not_text`); with
+  any finding nothing is written, with `--allow-partial` only missing
+  responses are forgiven.
 - `sieve-probe merge INPUT INPUT [INPUT ...] --label LABEL
   --collected-on YYYY-MM-DD -o OUT [--allow-partial]` — join two or more
   observation files (each may carry gaps) into one observation file: the
@@ -377,8 +381,9 @@ Reason words (a format problem is reported as exactly one of these):
 Finding words (`--lint` and `--against`): `duplicate_prompt`,
 `similar_prompt`, `cell_not_in_battery`, `battery_cell_not_observed`.
 
-Import findings, printed in this order: `bad_line`,
-`unknown_cell`, `duplicate_response`, `prompt_mismatch`, `empty_answer`,
+Import findings, printed in this order: `bad_line`, `id_unparsable`,
+`answer_missing`, `answer_not_text`, `unknown_cell`,
+`duplicate_response`, `prompt_mismatch`, `empty_answer`,
 `missing_response`.
 
 Merge findings, printed in this order: `overlapping_sample`, then the
@@ -388,7 +393,8 @@ hold.
 Usage words: `missing_reference`, `duplicate_reference_name`,
 `invalid_reference_spec`, `declared_not_in_references`,
 `invalid_threshold`, `lint_needs_battery`, `against_needs_observation`,
-`sample_out_of_range`, `output_exists`.
+`sample_out_of_range`, `bad_template`, `bad_path`,
+`id_template_required`, `id_field_required`, `output_exists`.
 
 ## The shape of an observation file
 

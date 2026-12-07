@@ -1,4 +1,4 @@
-# Sieve Probe v0.5.0
+# Sieve Probe v0.6.0
 
 [English](https://github.com/neguseatama/sieve-probe/blob/main/README.md) | 日本語
 
@@ -20,7 +20,7 @@ AI モデルの接続先が、宣言したモデルと同じような答え方�
    --collected-on YYYY-MM-DD -o observation.json`。
 5. 比べて読みます: `sieve-probe compare OBS --reference NAME=FILE
    --declare NAME`。距離、ばらつき、順位、マージン、状態の語は、前と同じ
-   意味を持ちます。距離の読み方を助ける数が 2 つあります: `coverage` が参照に一度も現れない回答を数え、`series --gaps` が許容までの余裕を記録の間で追います。
+   意味を持ちます。距離の読み方を助ける数が 2 つあります: `coverage` が参照に一度も現れない回答を数え、`series --gaps` が許容までの余裕を記録の間で追います。集めたファイルが独自の形（回答が深く入れ子になり、ID が独自の形）で戻ってきても、ID の欄と回答の場所を指定すればそのまま取り込めます。
 
 ## 収集は、ファイル 2 つでつながります
 
@@ -77,18 +77,22 @@ imported: 12 cells, 36 samples (imported.json)
   回答を集める際の文面になります。問題集は出発点で、最適とは主張しません。
   問いの追加は、版を上げて行います。
 - `sieve-probe plan BATTERY --samples N [--missing PARTIAL]
-  [--order cell|round] [-o FILE]` — 問題集の標本ごとに依頼の行を 1 行出し
-  ます（JSON Lines: `cell`、`prompt`、`sample`）。`--order cell` はセルご
-  と、`--order round` は同じ時点の標本をセルの間に散らします。
-  `--missing PARTIAL` を付けると、部分的な記録が欠いている行だけを出しま
-  す。`-o` で新しいファイルへ書きます。既存のファイルは拒まれます
-  （`output_exists`）。
+  [--order cell|round] [--id-template TEMPLATE] [-o FILE]` — 問題集の
+  標本ごとに依頼の行を 1 行出します（JSON Lines: `cell`・`prompt`・
+  `sample`。`--id-template` で `cell` と `prompt` の間に `id` の欄が
+  増えます）。`--order cell` はセルごと、`--order round` は同じ時点の
+  標本をセルの間に散らします。`--missing PARTIAL` を付けると、部分的
+  な記録が欠いている行だけを出します。`-o` で新しいファイルへ書き
+  ます。既存のファイルは拒まれます（`output_exists`）。
 - `sieve-probe import RESPONSES --battery BATTERY --label LABEL
-  --collected-on YYYY-MM-DD -o OUT [--samples N] [--allow-partial]` —
-  集めた回答の行を問題集に対して検査し、観測ファイルにします。指摘は 6
-  つの閉じた語（`bad_line`、`unknown_cell`、`duplicate_response`、
-  `prompt_mismatch`、`empty_answer`、`missing_response`）で、指摘が 1 つ
-  でもあれば何も書かず、`--allow-partial` では欠落だけを許します。
+  --collected-on YYYY-MM-DD -o OUT [--samples N] [--allow-partial]
+  [--id-field NAME --id-template TEMPLATE] [--answer-path PATH]` —
+  集めた回答の行を問題集に対して検査し、観測ファイルにします。指摘は
+  閉じた語（`bad_line`・`unknown_cell`・`duplicate_response`・
+  `prompt_mismatch`・`empty_answer`・`missing_response`、および ID と
+  パスのオプションのとき `id_unparsable`・`answer_missing`・
+  `answer_not_text`）で、指摘が 1 つでもあれば何も書かず、
+  `--allow-partial` では欠落だけを許します。
 - `sieve-probe merge INPUT INPUT [INPUT ...] --label LABEL
   --collected-on YYYY-MM-DD -o OUT [--allow-partial]` — 2 つ以上の観測
   ファイル（抜けを運んでいてよい）を 1 つの観測ファイルに繋げます。
@@ -353,9 +357,9 @@ reference B: cells 12 samples 120 unseen_samples 0 unseen_share 0.000000
 指摘の語（`--lint` と `--against`）: `duplicate_prompt`・
 `similar_prompt`・`cell_not_in_battery`・`battery_cell_not_observed`。
 
-取り込みの指摘の語（この順で出ます）: `bad_line`・
-`unknown_cell`・`duplicate_response`・`prompt_mismatch`・`empty_answer`・
-`missing_response`。
+取り込みの指摘の語（この順で出ます）: `bad_line`・`id_unparsable`・
+`answer_missing`・`answer_not_text`・`unknown_cell`・`duplicate_response`・
+`prompt_mismatch`・`empty_answer`・`missing_response`。
 
 結合の指摘の語（この順で出ます）: `overlapping_sample`、および繋げた並び
 に残った穴のために取り込みの語の `missing_response`。
@@ -363,7 +367,8 @@ reference B: cells 12 samples 120 unseen_samples 0 unseen_share 0.000000
 使い方の語: `missing_reference`・`duplicate_reference_name`・
 `invalid_reference_spec`・`declared_not_in_references`・
 `invalid_threshold`・`lint_needs_battery`・`against_needs_observation`・
-`sample_out_of_range`・`output_exists`。
+`sample_out_of_range`・`bad_template`・`bad_path`・
+`id_template_required`・`id_field_required`・`output_exists`。
 
 ## 観測ファイルの形
 
